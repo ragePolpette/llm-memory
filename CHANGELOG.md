@@ -4,6 +4,10 @@ All meaningful user-visible changes should be summarized here when cutting a pub
 
 ## Unreleased
 
+### Added
+
+- `memory.recall` reports each item's `similarity` and the answer's `best_similarity`. Deciding that nothing answers the question is left to the calling agent.
+
 ### Fixed
 
 - HTTP server no longer crashes at startup: the lifespan logged startup diagnostics through the standard library logger with keyword arguments and raised `TypeError`.

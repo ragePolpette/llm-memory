@@ -269,7 +269,7 @@ class MemoryServiceV2:
         items = []
         for item in result.items:
             entry = {"id": item.id, "kind": item.kind, "project_id": item.project_id, "score": item.score,
-                     "matched_by": item.matched_by, "text": item.text}
+                     "matched_by": item.matched_by, "similarity": item.similarity, "text": item.text}
             if item.kind == "memory":
                 entry.update({"type": item.item["type"], "impact": item.item["impact"],
                               "confidence": item.item["confidence"], "created_at": item.item["created_at"],
@@ -278,7 +278,7 @@ class MemoryServiceV2:
                 entry.update({"event_type": item.item["event_type"], "created_at": item.item["created_at"]})
             items.append(entry)
         return {"items": items, "mode": result.mode, "degraded": result.degraded, "truncated": result.truncated,
-                "used_chars": result.used_chars}
+                "used_chars": result.used_chars, "best_similarity": result.best_similarity}
 
     def get(self, caller: Caller, *, id: str) -> dict:
         item_id = _text("id", id, required=True)

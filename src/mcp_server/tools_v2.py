@@ -118,7 +118,9 @@ TOOLS: list[Tool] = [
         description=(
             "Search the project's memories and notes (and global rules) by meaning and by exact terms. Ask a "
             "question or name the identifier you need (ticket, config key, error). Results are cut to budget_chars. "
-            "Closed memories are hidden unless include_closed is true (useful for 'what did we use before?')."
+            "Closed memories are hidden unless include_closed is true (useful for 'what did we use before?'). "
+            "Each item reports its similarity to the query (0-1, null if unknown): items being returned does not mean they answer the "
+            "question, so say you do not know when none of them does."
         ),
         inputSchema={
             "type": "object",

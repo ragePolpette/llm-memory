@@ -328,3 +328,16 @@ def test_unembedded_items_still_found_by_text(store, corpus):
     fresh = _memory(store, "Il ticket TS-9001 riguarda il salvataggio notturno.")
     result = HybridRetriever(store, client).recall("TS-9001", [PROJECT])
     assert result.items[0].id == fresh and result.items[0].matched_by == ["text"]
+
+
+def test_similarity_is_reported_and_unknown_without_a_vector(store, corpus):
+    client, ids = corpus
+    result = HybridRetriever(store, client).recall("quale database", [PROJECT])
+    by_id = {item.id: item for item in result.items}
+    assert by_id[ids["db"]].similarity == pytest.approx(1.0, abs=0.01) == result.best_similarity
+    _memory(store, "ZZ-9 appena salvata")  # no vector yet
+    fresh = HybridRetriever(store, client).recall("ZZ-9", [PROJECT], limit=20)
+    assert any(item.similarity is None for item in fresh.items)
+    client.fail = True
+    degraded = HybridRetriever(store, client).recall("ZZ-9", [PROJECT])
+    assert degraded.items and degraded.best_similarity is None

@@ -7,6 +7,11 @@ two score scales never need calibrating against each other.
 Recall degrades instead of failing: with no provider, an unreachable provider, or a
 query vector of the wrong version, it answers from text alone and says so.
 
+Fused scores carry no confidence: something always ranks first, even when memory has no
+answer. So every item also reports its cosine similarity to the query, as a hint. Deciding that
+nothing answers the question is up to the caller: similarity cannot tell a note that
+answers from one on the same subject that does not.
+
 The answer is cut to a character budget, so a caller can bound what lands in its
 context window without knowing how long each item is.
 """
@@ -35,6 +40,7 @@ class RecallItem:
     matched_by: list[str]
     text: str
     item: dict
+    similarity: Optional[float] = None  # cosine with the query; None when found by text only
 
 
 @dataclass
@@ -44,6 +50,7 @@ class RecallResult:
     degraded: Optional[str] = None
     truncated: bool = False
     used_chars: int = 0
+    best_similarity: Optional[float] = None
 
 
 def render(item: dict) -> str:
@@ -87,6 +94,7 @@ class HybridRetriever:
         text_hits = self.store.search_text(query, projects, kinds=kinds, include_closed=include_closed,
                                            limit=self.candidates)
         rankings["text"] = [(h.kind, h.id, h.project_id) for h in text_hits]
+        similarities: dict[tuple[str, str], float] = {}
 
         if self.client is None:
             result.degraded = "no embedding provider configured"
@@ -96,10 +104,13 @@ class HybridRetriever:
                 vector_hits = self.store.search_vector(vector, projects, self._version_id, kinds=kinds,
                                                        include_closed=include_closed, limit=self.candidates)
                 rankings["vector"] = [(h.kind, h.id, h.project_id) for h in vector_hits]
+                similarities = {(h.kind, h.id): h.score for h in vector_hits}
             except EmbeddingError as exc:
                 result.degraded = f"vector search unavailable: {exc}"
                 log.warning("recall fell back to text: %s", exc)
         result.mode = "hybrid" if len(rankings) == 2 else "text"
+        if similarities:
+            result.best_similarity = round(max(similarities.values()), 4)
 
         fused: dict[tuple[str, str], dict] = {}
         for name, ranking in rankings.items():
@@ -121,6 +132,8 @@ class HybridRetriever:
                 result.truncated = True
                 break
             result.items.append(RecallItem(kind, item_id, meta["project_id"], round(meta["score"], 6),
-                                           meta["matched_by"], text, item))
+                                           meta["matched_by"], text, item,
+                                           round(similarities[(kind, item_id)], 4)
+                                           if (kind, item_id) in similarities else None))
             result.used_chars += len(text)
         return result
