@@ -328,3 +328,40 @@ def test_unembedded_items_still_found_by_text(store, corpus):
     fresh = _memory(store, "Il ticket TS-9001 riguarda il salvataggio notturno.")
     result = HybridRetriever(store, client).recall("TS-9001", [PROJECT])
     assert result.items[0].id == fresh and result.items[0].matched_by == ["text"]
+
+
+class FarQueryClient(ConceptClient):
+    """Queries about nothing known are equally far (cosine about 0.5) from every item."""
+
+    def embed_query(self, text):
+        vector = super().embed_query(text)
+        return vector if max(vector) >= 1.0 else [0.5] * self.dim
+
+
+def test_min_similarity_abstains_only_below_the_floor(store, corpus):
+    client = FarQueryClient()
+    plain = HybridRetriever(store, client).recall("pizza", [PROJECT])
+    assert not plain.abstained and plain.items and plain.best_similarity < 0.6
+    gated = HybridRetriever(store, client, min_similarity=0.6)
+    nothing = gated.recall("pizza", [PROJECT])
+    assert nothing.abstained and nothing.items == []
+    assert nothing.best_similarity == plain.best_similarity
+    found = gated.recall("quale database", [PROJECT])
+    assert not found.abstained and found.items[0].similarity >= 0.6
+
+
+def test_min_similarity_never_hides_items_without_a_known_similarity(store, corpus):
+    client = FarQueryClient()
+    gated = HybridRetriever(store, client, min_similarity=0.6)
+    assert gated.recall("ZZ-9", [PROJECT]).abstained
+    _memory(store, "ZZ-9 appena salvata")  # no vector yet
+    fresh = gated.recall("ZZ-9", [PROJECT])
+    assert not fresh.abstained and any(i.similarity is None for i in fresh.items)
+    client.fail = True  # provider down: text only, no floor
+    degraded = gated.recall("ZZ-9", [PROJECT])
+    assert not degraded.abstained and degraded.items and degraded.best_similarity is None
+
+
+def test_min_similarity_must_be_a_fraction(store):
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        HybridRetriever(store, min_similarity=1.5)

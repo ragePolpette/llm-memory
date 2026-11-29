@@ -6,6 +6,8 @@
     MEMORY_EMBEDDING         on (default) | off
     MEMORY_EMBEDDING_*       provider settings, see embeddings.EmbeddingSettings
     MEMORY_EPISODE_TTL_DAYS  default 60
+    MEMORY_RECALL_MIN_SIMILARITY  0-1, default unset (off): recall returns nothing when the closest
+                             item is below it; depends on the embedding model
     MEMORY_SQLITE_VEC        auto (default) | on | off
 """
 
@@ -42,11 +44,13 @@ class RuntimeSettings:
     embedding: Optional[EmbeddingSettings] = field(default_factory=EmbeddingSettings)
     episode_ttl_days: int = 60
     use_sqlite_vec: str | bool = "auto"
+    min_similarity: Optional[float] = None
 
     @classmethod
     def from_env(cls, env: Optional[dict] = None) -> "RuntimeSettings":
         env = dict(os.environ if env is None else env)
         vec = (env.get("MEMORY_SQLITE_VEC") or "auto").lower()
+        floor = (env.get("MEMORY_RECALL_MIN_SIMILARITY") or "").strip()
         embedding_on = (env.get("MEMORY_EMBEDDING") or "on").lower() not in ("off", "0", "false", "no")
         return cls(
             store_path=_path(env, "MEMORY_STORE_PATH", "./data/memory-v2.db"),
@@ -54,6 +58,7 @@ class RuntimeSettings:
             embedding=EmbeddingSettings.from_env(env) if embedding_on else None,
             episode_ttl_days=int(env.get("MEMORY_EPISODE_TTL_DAYS") or 60),
             use_sqlite_vec={"on": True, "true": True, "off": False, "false": False}.get(vec, "auto"),
+            min_similarity=float(floor) if floor else None,
         )
 
     def diagnostics(self) -> dict:
@@ -65,6 +70,7 @@ class RuntimeSettings:
                 "key_present": bool(os.environ.get(self.embedding.api_key_env or "")),
             },
             "episode_ttl_days": self.episode_ttl_days,
+            "min_similarity": self.min_similarity,
         }
 
 
@@ -121,7 +127,7 @@ def build_runtime(settings: Optional[RuntimeSettings] = None) -> Runtime:
     store.ensure_project(GLOBAL_PROJECT, display_name="Global", description="Rules valid in every project")
     client = OpenAICompatibleEmbeddings(settings.embedding) if settings.embedding is not None else None
     indexer = EmbeddingIndexer(store, client) if client is not None else None
-    retriever = HybridRetriever(store, client)
+    retriever = HybridRetriever(store, client, min_similarity=settings.min_similarity)
     service = MemoryServiceV2(store, retriever, episode_ttl_days=settings.episode_ttl_days)
     return Runtime(settings=settings, store=store, retriever=retriever, service=service, indexer=indexer,
                    migration_report=report)
