@@ -6,7 +6,7 @@ All meaningful user-visible changes should be summarized here when cutting a pub
 
 ### Added
 
-- `memory.recall` reports each item's `similarity` and the answer's `best_similarity` and `abstained`. `MEMORY_RECALL_MIN_SIMILARITY` (off by default) makes recall return nothing when the closest item is below it.
+- `memory.recall` reports each item's `similarity` and the answer's `best_similarity`. Deciding that nothing answers the question is left to the calling agent.
 
 ### Fixed
 

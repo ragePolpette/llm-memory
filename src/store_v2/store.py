@@ -641,12 +641,6 @@ class MemoryStore:
                 conn.execute(f"INSERT INTO {name}(item_key, project_id, embedding) VALUES (?,?,?)",
                              (key, row["project_id"], blob))
 
-    def has_embedding(self, item_kind: str, item_id: str, version_id: str) -> bool:
-        return bool(self._read(
-            "SELECT 1 FROM embeddings WHERE item_kind = ? AND item_id = ? AND version_id = ?",
-            (item_kind, item_id, version_id),
-        ))
-
     def missing_embeddings(self, version_id: str, *, limit: int = 100) -> list[tuple[str, str, str]]:
         """Items without a vector for this version, oldest first: (kind, id, text to embed)."""
 

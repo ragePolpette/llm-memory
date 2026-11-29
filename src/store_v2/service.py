@@ -278,8 +278,7 @@ class MemoryServiceV2:
                 entry.update({"event_type": item.item["event_type"], "created_at": item.item["created_at"]})
             items.append(entry)
         return {"items": items, "mode": result.mode, "degraded": result.degraded, "truncated": result.truncated,
-                "used_chars": result.used_chars, "best_similarity": result.best_similarity,
-                "abstained": result.abstained}
+                "used_chars": result.used_chars, "best_similarity": result.best_similarity}
 
     def get(self, caller: Caller, *, id: str) -> dict:
         item_id = _text("id", id, required=True)

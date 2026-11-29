@@ -1,17 +1,16 @@
-"""Measure abstention of v2 recall: does it return nothing when memory has no answer?
+"""What does v2 recall give a caller that has to decide whether memory has an answer?
 
     python -m eval.abstention.run            # text only, no network
     python -m eval.abstention.run --hybrid   # with the provider set in MEMORY_EMBEDDING_*
 
 Retrieval only: it does not measure whether an agent reading the items says "I don't know".
 
-abstained      unanswerable questions where recall returned no item (higher is better)
-false_abstain  answerable questions where recall returned no item (lower is better)
+empty          unanswerable questions where recall returned no item (informative)
+false_empty    answerable questions where recall returned no item (lower is better)
 leaks          questions where an item of another project came back (must be 0)
 recall         answerable questions whose expected item is in the first k
 AUC            how well a score separates answerable from unanswerable questions, as the
-               probability that an answerable one scores higher (0.5 = no signal). A cut-off
-               can only work for a score whose AUC is well above 0.5.
+               probability that an answerable one scores higher (0.5 = no signal).
 """
 
 from __future__ import annotations
@@ -86,8 +85,8 @@ def evaluate(store: MemoryStore, retriever: HybridRetriever, data=cases,
     unanswerable = [v for c, v in by_category.items() if c != "answerable"]
     n_un = sum(v["n"] for v in unanswerable)
     report = {
-        "abstained": sum(v["empty"] for v in unanswerable) / n_un,
-        "false_abstain": answerable["empty"] / answerable["n"],
+        "empty": sum(v["empty"] for v in unanswerable) / n_un,
+        "false_empty": answerable["empty"] / answerable["n"],
         "recall": hits / answerable["n"],
         "leaks": leaks,
         "auc_rrf": auc(scores["rrf"][True], scores["rrf"][False]),
@@ -108,7 +107,6 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--hybrid", action="store_true")
     parser.add_argument("--set", choices=sorted(SETS), default="cases")
-    parser.add_argument("--min-similarity", type=float)
     args = parser.parse_args(argv)
     data, project = SETS[args.set]
     with tempfile.TemporaryDirectory() as folder:
@@ -119,7 +117,7 @@ def main(argv: list[str] | None = None) -> None:
             outcome = EmbeddingIndexer(store, client).run_once()
             if outcome.error or outcome.remaining:
                 sys.exit(f"indexing incomplete: {outcome.error}")
-        retriever = HybridRetriever(store, client, min_similarity=args.min_similarity)
+        retriever = HybridRetriever(store, client)
         report = evaluate(store, retriever, data, project, args.k)
         store.close()
     print("mode:", "hybrid" if args.hybrid else "text only")

@@ -1,4 +1,4 @@
-"""Holdout set: written after the 0.55 floor was proposed from `cases.py`, never used to choose it.
+"""Holdout set: written after looking at the scores of `cases.py`.
 
 Invented projects `orto` (asking) and `serra` (isolation only). Besides plain questions it has
 the forms most likely to be wrongly rejected: bare identifiers, keywords, English over Italian.
