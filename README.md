@@ -48,18 +48,30 @@ See [SECURITY.md](SECURITY.md) for the threat model.
 ```bash
 pip install --require-hashes -r requirements.lock   # pinned runtime dependencies
 export FIREWORKS_API_KEY=...                         # optional: enables vector recall
-export LLM_MEMORY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export LLM_MEMORY_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"   # optional: /admin/*
 python -m src.mcp_server.http_server                 # http://127.0.0.1:8767/mcp
 curl http://127.0.0.1:8767/health
 ```
+
+On loopback no token is needed to use the memory; `LLM_MEMORY_ADMIN_TOKEN` only enables the `/admin/*` endpoints. See [Authentication](#authentication).
 
 The database is created at `./data/memory-v2.db`. On Windows PowerShell use `$env:NAME = "value"` instead of `export`. For stdio clients: `python -m src.mcp_server.server`. Step by step, with the first calls: [QUICKSTART.md](QUICKSTART.md). In Docker: [DOCKER_GUIDE.md](DOCKER_GUIDE.md).
 
 ## Connect your clients
 
-The server is one HTTP endpoint; every client points at it with the same token, kept in an environment variable rather than in the config file.
+The server is one HTTP endpoint. A local single-user setup runs without `LLM_MEMORY_API_TOKEN` (the endpoint is then reachable on loopback only) and clients need no header. The `Authorization` header in the examples below is needed only when `LLM_MEMORY_API_TOKEN` is set, for instance behind a non-loopback bind: every client then uses the same token, kept in an environment variable rather than in the config file.
 
-**Claude Code** (`.mcp.json` in a project, or the user-scoped config):
+**Claude Code** (`.mcp.json` in a project, or the user-scoped config), without a token:
+
+```json
+{
+  "mcpServers": {
+    "llm-memory": { "type": "http", "url": "http://127.0.0.1:8767/mcp" }
+  }
+}
+```
+
+or `claude mcp add --transport http llm-memory http://127.0.0.1:8767/mcp`. With `LLM_MEMORY_API_TOKEN` set on the server, add the header:
 
 ```json
 {
@@ -80,6 +92,7 @@ or `claude mcp add --transport http llm-memory http://127.0.0.1:8767/mcp --heade
 ```toml
 [mcp_servers.llm-memory]
 url = "http://127.0.0.1:8767/mcp"
+# only when the server has LLM_MEMORY_API_TOKEN set:
 bearer_token_env_var = "LLM_MEMORY_API_TOKEN"
 ```
 
@@ -142,7 +155,8 @@ Environment variables (see [.env.example](.env.example)):
 | `MEMORY_EMBEDDING_QUERY_TIMEOUT_S` | `5` | How long a recall waits for its query vector |
 | `MEMORY_EMBEDDING_QUERY_RETRIES` | `1` | Retries of the query vector on transient errors |
 | `MCP_MEMORY_HOST`, `MCP_MEMORY_PORT` | `127.0.0.1`, `8767` | HTTP bind |
-| `LLM_MEMORY_API_TOKEN` | unset | Bearer token (see below) |
+| `LLM_MEMORY_API_TOKEN` | unset | Bearer token for `/mcp`, `/sse`, `/messages/`; required for a non-loopback bind. Also accepted by `/admin/*` when no admin token is set (see below) |
+| `LLM_MEMORY_ADMIN_TOKEN` | unset | Bearer token for `/admin/*` only; never opens or protects `/mcp` (see below) |
 | `MCP_MEMORY_ALLOWED_HOSTS`, `MCP_MEMORY_ALLOWED_ORIGINS` | loopback | Accepted `Host` and `Origin` headers |
 | `MEMORY_LOG_FORMAT` | `console` | `json` for one JSON object per line on stderr |
 
@@ -154,18 +168,24 @@ Changing provider, model, dimension or query instruction is configuration: a new
 
 ## Authentication
 
-With `LLM_MEMORY_API_TOKEN` set to a strong random value:
+There are two independent tokens, each optional. Use strong random values, for instance `python -c 'import secrets; print(secrets.token_urlsafe(32))'`.
 
-- `/mcp` (and the legacy `/sse`, `/messages/`) require `Authorization: Bearer <token>`;
-- `/admin/*` requires it too; without a configured token it answers `403`;
-- `/health` stays public but returns diagnostics only to authenticated callers.
+| Endpoint | Token accepted | Without a configured token |
+|---|---|---|
+| `/mcp`, `/sse`, `/messages/` | `LLM_MEMORY_API_TOKEN` only | open (loopback only) |
+| `/admin/*` | `LLM_MEMORY_ADMIN_TOKEN`; if it is unset, `LLM_MEMORY_API_TOKEN`; if both are set, either one | `403` |
+| `/health` | public, with diagnostics for callers authorized with either token | everything public |
 
-Without a token, `/mcp` is open on loopback. The server refuses to start on a non-loopback `MCP_MEMORY_HOST` without a token.
+- `LLM_MEMORY_API_TOKEN` set: `/mcp` (and the legacy `/sse`, `/messages/`) require `Authorization: Bearer <token>`. A missing or wrong token answers `401`.
+- `LLM_MEMORY_ADMIN_TOKEN` set: only `/admin/*` is gated by it. MCP clients keep working with no header, and presenting the admin token to `/mcp` neither helps nor is needed. This is the setup for a local installation whose supervisor (a dashboard, a script) reads the audit log and the project list but where MCP clients carry no secret.
+- Neither set: `/admin/*` answers `403` and `/mcp` is open on loopback.
+- The server refuses to start on a non-loopback `MCP_MEMORY_HOST` without `LLM_MEMORY_API_TOKEN`: the admin token does not protect `/mcp`, so it does not satisfy this check.
+- A token that is blank counts as unset. Tokens are compared in constant time and never appear in `/health`.
 
 ## HTTP endpoints
 
 - `GET /health`: `{"status": "ok", "server": "llm-memory", "api": "v2", ...}`
-- `GET /admin/audit`: audit log, newest first. Filters `entry_id`, `action`, `actor`, `reason`, `since`, `limit`; `after_id=<id>` returns the rows after it oldest first, for gap-free polling.
+- `GET /admin/audit` (needs a token, see [Authentication](#authentication)): audit log, newest first. Filters `entry_id`, `action`, `actor`, `reason`, `since`, `limit`; `after_id=<id>` returns the rows after it oldest first, for gap-free polling.
 - `GET /admin/projects`: projects with counts of active and closed memories and episodes.
 
 Audit actions: `note`, `save` (`outcome`: `created`, `duplicate`, `rejected`), `supersede`, `create_project`, `expire_episodes`. Every write payload carries `project_id`.

@@ -6,6 +6,7 @@ All meaningful user-visible changes should be summarized here when cutting a pub
 
 ### Added
 
+- `LLM_MEMORY_ADMIN_TOKEN`: an optional bearer token only for `/admin/*`. When set it is the token `/admin/*` accepts; `LLM_MEMORY_API_TOKEN` is still accepted there as a fallback, so existing setups keep working, and when both are set either one opens `/admin/*`. It never opens or protects `/mcp`, `/sse` and `/messages/`, which still require `LLM_MEMORY_API_TOKEN` only when that is set: a setup can run with no token for MCP clients and a separate admin key. `/health` returns diagnostics to callers authorized with either token (`admin_auth_enabled` in the transport diagnostics). A non-loopback bind still requires `LLM_MEMORY_API_TOKEN`. A blank token variable now counts as unset (before, a whitespace-only `LLM_MEMORY_API_TOKEN` satisfied the bind check). The `403` message for `/admin/*` names both variables.
 - `memory.recall` reports each item's `similarity` and the answer's `best_similarity`. Deciding that nothing answers the question is left to the calling agent.
 - Every tool call logs one `memory.tool` event (tool, outcome, project, duration, counts; never content or queries). `MEMORY_LOG_FORMAT=json` writes all logs as one JSON object per line.
 - `MEMORY_EMBEDDING_QUERY_TIMEOUT_S` (default 5) and `MEMORY_EMBEDDING_QUERY_RETRIES` (default 1) bound how long a recall waits for its query vector.

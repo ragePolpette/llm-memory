@@ -30,6 +30,7 @@ configure_logging()
 logger = structlog.get_logger()
 
 API_TOKEN_ENV = "LLM_MEMORY_API_TOKEN"
+ADMIN_TOKEN_ENV = "LLM_MEMORY_ADMIN_TOKEN"
 PROTECTED_MCP_PREFIXES = ("/mcp", "/sse", "/messages")
 ADMIN_PREFIX = "/admin"
 
@@ -74,14 +75,34 @@ def _bearer_token(scope: Scope) -> str | None:
     return None
 
 
-def is_authorized(scope: Scope, config: Config | None) -> bool:
-    expected = getattr(config, "api_token", None)
+def _matches_bearer(scope: Scope, expected: str | None) -> bool:
     if not expected:
         return False
     provided = _bearer_token(scope)
     if provided is None:
         return False
     return hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8"))
+
+
+def is_authorized(scope: Scope, config: Config | None) -> bool:
+    """Bearer check for the MCP endpoints: only LLM_MEMORY_API_TOKEN counts."""
+    return _matches_bearer(scope, getattr(config, "api_token", None))
+
+
+def admin_token_configured(config: Config | None) -> bool:
+    return bool(getattr(config, "admin_token", None) or getattr(config, "api_token", None))
+
+
+def is_admin_authorized(scope: Scope, config: Config | None) -> bool:
+    """Bearer check for /admin: the admin token, or the API token as a fallback.
+
+    Both are accepted when both are configured. The comparison always runs
+    against every configured token, so the outcome does not leak which one
+    matched.
+    """
+    admin_ok = _matches_bearer(scope, getattr(config, "admin_token", None))
+    api_ok = _matches_bearer(scope, getattr(config, "api_token", None))
+    return admin_ok or api_ok
 
 
 def _path_matches(path: str, prefix: str) -> bool:
@@ -98,7 +119,11 @@ def _auth_error(status_code: int, error_type: str, message: str) -> JSONResponse
 
 
 class BearerAuthMiddleware:
-    """Bearer token gate: optional for MCP endpoints, mandatory for /admin."""
+    """Bearer token gate.
+
+    MCP endpoints (/mcp, /sse, /messages): LLM_MEMORY_API_TOKEN, only when it is set.
+    /admin: LLM_MEMORY_ADMIN_TOKEN (or LLM_MEMORY_API_TOKEN as a fallback), mandatory.
+    """
 
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -113,13 +138,14 @@ class BearerAuthMiddleware:
         if _path_matches(path, ADMIN_PREFIX):
             if app_config is None:
                 response = Response("Server not initialized", status_code=503)
-            elif not app_config.api_token:
+            elif not admin_token_configured(app_config):
                 response = _auth_error(
                     403,
                     "forbidden",
-                    f"Admin endpoints are disabled until {API_TOKEN_ENV} is configured.",
+                    f"Admin endpoints are disabled until {ADMIN_TOKEN_ENV} "
+                    f"(or {API_TOKEN_ENV}) is configured.",
                 )
-            elif not is_authorized(scope, app_config):
+            elif not is_admin_authorized(scope, app_config):
                 response = _auth_error(401, "unauthorized", "Missing or invalid bearer token.")
         elif any(_path_matches(path, prefix) for prefix in PROTECTED_MCP_PREFIXES):
             if app_config is not None and app_config.api_token and not is_authorized(scope, app_config):
@@ -473,7 +499,8 @@ async def legacy_sse_method_not_allowed(request: Request):
 
 async def health(request: Request):
     expose_diagnostics = app_config is not None and (
-        not app_config.api_token or is_authorized(request.scope, app_config)
+        not (app_config.api_token or app_config.admin_token)
+        or is_admin_authorized(request.scope, app_config)
     )
     return JSONResponse(
         {

@@ -71,6 +71,14 @@ def _env_bool(key: str, default: bool) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_token(key: str) -> Optional[str]:
+    """Secret read from the environment; a blank value counts as unset."""
+    value = os.getenv(key)
+    if value is None:
+        return None
+    return value.strip() or None
+
+
 def _env_csv(key: str, default: list[str]) -> list[str]:
     raw = os.getenv(key)
     if raw is None:
@@ -209,7 +217,11 @@ class Config(BaseModel):
         default_factory=lambda: _env_bool("MCP_MEMORY_SSE_ENABLED", False)
     )
     api_token: Optional[str] = Field(
-        default_factory=lambda: os.getenv("LLM_MEMORY_API_TOKEN"),
+        default_factory=lambda: _env_token("LLM_MEMORY_API_TOKEN"),
+        repr=False,
+    )
+    admin_token: Optional[str] = Field(
+        default_factory=lambda: _env_token("LLM_MEMORY_ADMIN_TOKEN"),
         repr=False,
     )
     mcp_allowed_hosts: list[str] = Field(
@@ -240,7 +252,7 @@ class Config(BaseModel):
             raise ValueError("must be a non-empty string")
         return normalized
 
-    @field_validator("api_token")
+    @field_validator("api_token", "admin_token")
     @classmethod
     def _optional_token(cls, value: Optional[str]) -> Optional[str]:
         if value is None:
@@ -317,6 +329,7 @@ class Config(BaseModel):
                 "port": self.mcp_port,
                 "sse_enabled": self.mcp_sse_enabled,
                 "auth_enabled": self.api_token is not None,
+                "admin_auth_enabled": self.admin_token is not None,
             },
             "multi_project_enabled": self.multi_project_enabled,
             "self_eval_enforced": self.self_eval_enforced,
