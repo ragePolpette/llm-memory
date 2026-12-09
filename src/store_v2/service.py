@@ -87,6 +87,12 @@ def _text(name: str, value: Any, *, required: bool = False) -> str:
     return value
 
 
+def _flag(name: str, value: Any) -> bool:
+    if not isinstance(value, bool):
+        raise ServiceError("invalid_argument", f"{name} must be true or false")
+    return value
+
+
 def _tags(value: Any) -> list[str]:
     if value is None:
         return []
@@ -256,6 +262,8 @@ class MemoryServiceV2:
                budget_chars: Optional[int] = 6000) -> dict:
         project_id = self._project(project_id)
         query = _text("query", query, required=True)
+        include_global = _flag("include_global", include_global)
+        include_closed = _flag("include_closed", include_closed)
         kinds = kinds or ["memory", "episode"]
         if not isinstance(kinds, list) or not set(kinds) <= {"memory", "episode"} or not kinds:
             raise ServiceError("invalid_argument", "kinds must be a non-empty subset of [memory, episode]")
@@ -293,6 +301,7 @@ class MemoryServiceV2:
         """Newest first, without a query: the latest notes of a kind, or the memories of a type."""
 
         project_id = self._project(project_id)
+        include_closed = _flag("include_closed", include_closed)
         if not isinstance(limit, int) or not 1 <= limit <= 200:
             raise ServiceError("invalid_argument", "limit must be an integer between 1 and 200")
         if since is not None:
@@ -310,9 +319,8 @@ class MemoryServiceV2:
                 raise ServiceError("invalid_argument", "event_type filters episodes; use type for memories")
             if type is not None and type not in MEMORY_TYPES:
                 raise ServiceError("invalid_argument", f"type must be one of {', '.join(MEMORY_TYPES)}")
-            items = self.store.list_memories(project_id, active_only=not include_closed, type=type, limit=limit)
-            if since is not None:
-                items = [item for item in items if item["updated_at"] >= since]
+            items = self.store.list_memories(project_id, active_only=not include_closed, type=type, since=since,
+                                             limit=limit)
         else:
             raise ServiceError("invalid_argument", "kind must be episode or memory")
         return {"items": items, "count": len(items)}
