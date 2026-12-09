@@ -24,6 +24,15 @@ All meaningful user-visible changes should be summarized here when cutting a pub
 - The v2 HTTP server no longer creates the v1 directories (models, import/export) next to the code at startup.
 - Warnings of the v2 store, indexer and recall reach the log in the configured format.
 
+### Changed
+
+- `sentence-transformers` (and with it PyTorch) moved to the optional `legacy` extra: only the v1 runtime uses it.
+- `requirements.lock` pins the runtime dependencies with hashes; the Docker image installs from it on Debian 12, with v2 settings, JSON logs and a read-only root filesystem in Compose.
+
+### Docs
+
+- README, QUICKSTART, DOCKER_GUIDE, SECURITY and `.env.example` rewritten for the v2 server: client configuration for Claude Code and Codex, agent instructions for using it as the agent's memory, configuration reference, operations. Removed the unused `config.local.example.env`.
+
 - HTTP server no longer crashes at startup: the lifespan logged startup diagnostics through the standard library logger with keyword arguments and raised `TypeError`.
 - The stdio server writes logs to stderr only; stdout is reserved for JSON-RPC messages.
 - `memory.export` only exports entries the caller can read. Private entries of other agents are no longer included, and `format=sqlite` now writes a standalone database with only those entries (plus their embeddings and the project record) instead of copying the whole database, audit log and fast memory included.

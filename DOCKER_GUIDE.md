@@ -1,28 +1,16 @@
 # Docker Guide
 
-This guide matches the active runtime of the repository:
-
-- `SQLite` persistence
-- `SQLite` vector store
-- local MCP HTTP endpoint
-- health endpoint at `/health`
-
-## Build
-
-```bash
-cd <project-root>/llm-memory
-docker build -t llm-memory:latest .
-```
+The image runs the v2 HTTP server on Debian 12 (Python 3.11, SQLite 3.40) with the pinned runtime dependencies of `requirements.lock`, as the unprivileged `app` user (uid 10001).
 
 ## Start with Docker Compose
 
-The container binds to `0.0.0.0` internally, so the server requires an API token. Compose refuses to start without it:
+The container binds to `0.0.0.0` internally, so the server requires a token; Compose refuses to start without it. Put the values in a `.env` file next to `docker-compose.yml` (Compose reads it) or export them:
 
 ```bash
 export LLM_MEMORY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export FIREWORKS_API_KEY=...          # optional: vector recall
 docker compose up -d --build
 docker compose logs -f llm-memory
-docker compose ps
 ```
 
 The port is published on the host loopback interface only:
@@ -31,102 +19,41 @@ The port is published on the host loopback interface only:
 - `http://127.0.0.1:8767/mcp` (requires `Authorization: Bearer $LLM_MEMORY_API_TOKEN`)
 - `http://127.0.0.1:8767/admin/*` (requires the token)
 
-The image runs as the unprivileged `app` user (uid 10001). On Linux, make sure the host `./data` directory is writable by that uid, for example `sudo chown -R 10001:10001 ./data`.
-
-## Stop and Restart
-
-```bash
-docker compose down
-docker compose restart llm-memory
-```
+Without `FIREWORKS_API_KEY` recall is full-text only. `MEMORY_EMBEDDING=off` makes sure no memory text is sent anywhere. To use another provider, add the `MEMORY_EMBEDDING_*` variables of [.env.example](.env.example) to the service environment.
 
 ## Persistence
 
-The host `./data` directory is mounted at `/data` in the container.
+The host `./data` directory is mounted at `/data`:
 
-Main files:
+- `/data/memory-v2.db` (with `-wal` and `-shm` while running): the store
+- `/data/memory.db`: an optional v1 database, migrated once into the store at first start
 
-- `/data/memory.db`
-- `/data/exchange/`
+On Linux make `./data` writable by uid 10001: `sudo chown -R 10001:10001 ./data`.
 
-## Active Compose Configuration
+Backup while running: `docker compose exec llm-memory python -c "import sqlite3; s=sqlite3.connect('/data/memory-v2.db'); d=sqlite3.connect('/data/backup.db'); s.backup(d)"`, then copy `./data/backup.db`.
 
-```yaml
-environment:
-  - MEMORY_STORAGE_BACKEND=sqlite
-  - MEMORY_VECTOR_BACKEND=sqlite
-  - MEMORY_SQLITE_PATH=/data/memory.db
-  - MEMORY_IMPORT_EXPORT_BASE_DIR=/data/exchange
-  - EMBEDDING_PROVIDER=hash-local
-  - EMBEDDING_MODEL=local-hash-v1
-  - EMBEDDING_DIM=384
-  - MEMORY_ALLOW_OUTBOUND_NETWORK=false
-  - MCP_MEMORY_HOST=0.0.0.0
-  - MCP_MEMORY_PORT=8767
-  - MCP_MEMORY_SSE_ENABLED=false
-  - LLM_MEMORY_API_TOKEN=${LLM_MEMORY_API_TOKEN:?set LLM_MEMORY_API_TOKEN to a strong random token}
+## Container settings
 
-ports:
-  - "127.0.0.1:8767:8767"
-```
+The Compose service runs with a read-only root filesystem, a `/tmp` tmpfs, no capabilities and `no-new-privileges`. Logs are JSON lines on stderr (`MEMORY_LOG_FORMAT=json`), one `memory.tool` event per tool call.
 
-## Health Check
+## Health check
 
 ```bash
 curl http://127.0.0.1:8767/health
 ```
 
-Expected response:
-
 ```json
-{
-  "status": "ok",
-  "server": "llm-memory",
-  "api": "v2",
-  "mcp_sse_enabled": false
-}
+{"status": "ok", "server": "llm-memory", "api": "v2", "mcp_sse_enabled": false, "diagnostics": null}
 ```
 
-## Local MCP HTTP
-
-The container runs the HTTP server:
-
-```bash
-python -m src.mcp_server.http_server
-```
-
-For local use this is more practical than stdio inside Docker.
+`diagnostics` (store path, embedding provider, active embedding version) is returned only with the token.
 
 ## Troubleshooting
 
-### The container does not start
-
-```bash
-docker compose logs llm-memory
-docker compose build --no-cache
-```
-
-### The health endpoint does not respond
-
-Check that the port is free and that the container exposes `8767`.
-
-```bash
-docker compose ps
-docker compose logs llm-memory
-```
-
-### Reset local data
-
-Warning: removing the `./data` bind mount deletes all persisted data.
-
-```bash
-docker compose down
-```
-
-Then remove the `data/` directory manually, only if you want a full reset.
+- The container exits at once: `docker compose logs llm-memory`. A missing token on a non-loopback bind and a database written by a newer version are refused with a clear message.
+- `degraded` in recall results: the embedding provider is missing or failing; recall still answers from text. Check the warnings in the logs.
+- Reset: stop the service and remove `./data`, only if you want to delete all memory.
 
 ## Note
 
-- This Docker configuration is intended for local use or a small trusted team.
-- It is not intended as a public, internet-facing deployment. The bearer token is a single shared secret and there is no TLS; see [SECURITY.md](SECURITY.md).
-- To use MCP over stdio, run the runtime directly outside the container.
+This configuration is meant for one workstation or a small trusted team, not for a public, internet-facing deployment: the token is one shared secret and there is no TLS. See [SECURITY.md](SECURITY.md). For stdio clients, run the server outside the container against the same database file, or use an HTTP-to-stdio bridge.

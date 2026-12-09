@@ -1,255 +1,112 @@
 # Quickstart
 
-## 1. Installation
+From a clone to the first recall, in five steps. Commands for Linux/macOS; on Windows PowerShell set variables with `$env:NAME = "value"`.
+
+## 1. Install
 
 ```bash
-cd <project-root>/llm-memory
-pip install -e ".[dev]"
+python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\Activate.ps1
+pip install --require-hashes -r requirements.lock
+python -c "import sqlite3; print(sqlite3.sqlite_version)"   # 3.37 or newer
 ```
 
-The default embedding provider is `hash-local`, so no external model download is needed to get started.
+For development (tests, lint) use `pip install -e ".[dev]"` instead.
 
-## 2. Configuration
+## 2. Configure
 
 ```bash
-cp .env.example .env
+export LLM_MEMORY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export FIREWORKS_API_KEY=...        # optional: vector recall with Fireworks qwen3-embedding-8b
 ```
 
-On Windows `cmd`, use `copy .env.example .env`.
+Keep the token: every client needs it. Without `FIREWORKS_API_KEY`, recall works on full-text search and reports `degraded`; set `MEMORY_EMBEDDING=off` to never contact a provider, or point `MEMORY_EMBEDDING_*` at a local Ollama (see [.env.example](.env.example)). The server reads only the process environment; `.env` files are not loaded.
 
-Important defaults:
-
-- `MEMORY_STORAGE_BACKEND=sqlite`
-- `MEMORY_VECTOR_BACKEND=sqlite`
-- `MEMORY_SQLITE_PATH=./data/memory.db`
-- `MEMORY_IMPORT_EXPORT_BASE_DIR=./data/exchange`
-- `EMBEDDING_PROVIDER=hash-local`
-
-## 3. Running the Runtime
-
-### MCP stdio
-
-```bash
-python -m src.mcp_server.server
-```
-
-### Local MCP HTTP
+## 3. Run
 
 ```bash
 python -m src.mcp_server.http_server
-```
-
-Health check:
-
-```bash
 curl http://127.0.0.1:8767/health
+curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" http://127.0.0.1:8767/health   # with diagnostics
 ```
 
-Cross-platform launcher with local-only defaults:
+The store is created at `./data/memory-v2.db` (`MEMORY_STORE_PATH`). `scripts/serve.py` is a cross-platform launcher (`--transport stdio`, `--port 9000`).
 
-```bash
-python scripts/serve.py
-python scripts/serve.py --transport stdio
-```
+## 4. Connect a client
 
-Admin endpoints require a bearer token. Start the server with `LLM_MEMORY_API_TOKEN` set, then:
-
-```bash
-curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" http://127.0.0.1:8767/admin/summary
-curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" "http://127.0.0.1:8767/admin/audit?limit=20"
-curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" "http://127.0.0.1:8767/admin/projects?limit=20"
-```
-
-When the token is set, MCP clients must send the same `Authorization` header to `/mcp`.
-
-## 4. Test
-
-```bash
-pytest -q
-```
-
-Verified golden path:
-
-```bash
-pytest tests/test_golden_path.py -q
-```
-
-## 5. Main MCP Tools
-
-Discovery and administration tools:
-
-- `memory.about`
-- `memory.list_projects`
-- `memory.get_project_info`
-- `memory.create_project`
-- `memory.scope_overview`
-
-Operational tools:
-
-- `memory.add`
-- `memory.log_fast`
-- `memory.list_fast`
-- `memory.get_fast`
-- `memory.rank_fast_candidates`
-- `memory.prepare_fast_distillation`
-- `memory.apply_fast_distillation`
-- `memory.search`
-- `memory.get`
-- `memory.invalidate`
-- `memory.promote`
-- `memory.reembed`
-- `memory.export`
-- `memory.import`
-
-## 6. Example Payloads
-
-### `memory.add`
+Claude Code, in the project's `.mcp.json`:
 
 ```json
 {
-  "agent_id": "local-agent",
-  "content": "The runtime uses SQLite for local persistence.",
-  "context": "architecture",
-  "type": "fact",
-  "tier": "tier-2",
-  "visibility": "shared"
-}
-```
-
-### `memory.search`
-
-```json
-{
-  "agent_id": "local-agent",
-  "query": "local sqlite persistence",
-  "limit": 5,
-  "include_project": true,
-  "include_workspace": true,
-  "include_global": true
-}
-```
-
-### `memory.log_fast`
-
-```json
-{
-  "agent_id": "local-agent",
-  "content": "Bug: user Y only sees menu X. Fixed by updating the permissions table.",
-  "kind": "fix",
-  "product_area": "menu",
-  "component": "permissions",
-  "action_taken": "Updated the permissions table to realign the enabled entries.",
-  "outcome": "Menu correct after session refresh.",
-  "generalizable": true
-}
-```
-
-### `memory.rank_fast_candidates`
-
-```json
-{
-  "agent_id": "local-agent",
-  "limit": 5
-}
-```
-
-### `memory.prepare_fast_distillation`
-
-```json
-{
-  "agent_id": "local-agent",
-  "reason": "Distill top candidate into strong project memory",
-  "top_k": 1
-}
-```
-
-### `memory.apply_fast_distillation`
-
-```json
-{
-  "agent_id": "local-agent",
-  "reason": "Apply reviewed distillation output",
-  "dry_run": true,
-  "payload": {
-    "decisions": []
+  "mcpServers": {
+    "llm-memory": {
+      "type": "http",
+      "url": "http://127.0.0.1:8767/mcp",
+      "headers": { "Authorization": "Bearer ${LLM_MEMORY_API_TOKEN}" }
+    }
   }
 }
 ```
 
-### `memory.export`
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.llm-memory]
+url = "http://127.0.0.1:8767/mcp"
+bearer_token_env_var = "LLM_MEMORY_API_TOKEN"
+```
+
+The variable must be set in the environment that starts the client.
+
+## 5. First calls
+
+Create the project once:
 
 ```json
-{
-  "agent_id": "local-agent",
-  "path": "golden-path.jsonl",
-  "format": "jsonl"
-}
+{"tool": "memory.projects", "arguments": {"action": "create", "project_id": "my-project", "display_name": "My project"}}
 ```
 
-### `memory.import`
+Record what happened:
 
 ```json
-{
-  "agent_id": "local-agent",
-  "path": "golden-path.jsonl",
-  "format": "jsonl"
-}
+{"tool": "memory.note", "arguments": {"project_id": "my-project", "event_type": "error",
+  "content": "Deploy to staging fails with ERR-4521 when the database migration has not run.",
+  "context": "staging pipeline", "agent_id": "claude-code"}}
 ```
 
-### `memory.reembed`
+Save what should guide future work, citing the episode id returned above:
 
 ```json
-{
-  "agent_id": "local-agent",
-  "model_id": "local-hash-v2",
-  "dim": 384,
-  "activate": true
-}
+{"tool": "memory.save", "arguments": {"project_id": "my-project", "type": "lesson",
+  "statement": "Run the database migrations before deploying to staging.",
+  "why": "Without them the deploy fails with ERR-4521.",
+  "evidence": [{"kind": "episode", "ref": "<episode id>"}], "agent_id": "claude-code"}}
 ```
 
-## 7. Data Layout
+Recall it, by identifier or by meaning:
 
-Main data lives in:
-
-- `./data/memory.db`
-- `./data/exchange/`
-
-The runtime uses SQLite only; there is no LanceDB backend and no markdown filesystem as the primary store.
-
-## 8. Docker
-
-For the containerized runtime see [DOCKER_GUIDE.md](DOCKER_GUIDE.md).
-
-## 9. Development Workflow
-
-For the development and contribution workflow see [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## 10. Fast Memory Distillation
-
-Agent distillation is protected and disabled by default.
-
-To enable it locally:
-
-```bash
-export FAST_MEMORY_AGENT_DISTILLATION_ENABLED=true
-export FAST_MEMORY_AGENT_DISTILLATION_APPLY_ENABLED=true
+```json
+{"tool": "memory.recall", "arguments": {"project_id": "my-project", "query": "what must happen before a staging deploy?"}}
 ```
 
-On Windows `cmd`, use `set NAME=true` instead of `export`.
+When it stops being true, replace it:
 
-Minimal workflow:
-
-1. write episodic notes with `memory.log_fast`
-2. rank candidates with `memory.rank_fast_candidates`
-3. prepare the candidate pack with `memory.prepare_fast_distillation`
-4. run the local CLI:
-
-```bash
-llm-memory-fast-distill run --agent-id local-cli --reason "distill top candidate" --top-k 1 --harness codex
+```json
+{"tool": "memory.save", "arguments": {"project_id": "my-project", "type": "fact",
+  "statement": "Migrations now run automatically in the staging pipeline.", "supersedes": "<memory id>"}}
 ```
 
-5. apply the resulting JSON output:
+Then add the agent instructions from the README ("Using it as the agent's memory") to `CLAUDE.md` or `AGENTS.md`, so agents call these tools without being asked.
+
+## Inspect
 
 ```bash
-llm-memory-fast-distill apply --input result.json
+curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" "http://127.0.0.1:8767/admin/projects"
+curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" "http://127.0.0.1:8767/admin/audit?limit=20"
+```
+
+## Test
+
+```bash
+pip install -e ".[dev]"
+pytest -q
 ```

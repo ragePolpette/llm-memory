@@ -1,13 +1,13 @@
 [project]
 name = "llm-memory"
 version = "0.1.0"
-description = "Persistent shared memory system for multi-agent AI"
+description = "Cross-provider persistent memory for AI agents, served over MCP"
 readme = "README.md"
 requires-python = ">=3.11"
 
+# The v2 server needs only these; requirements.lock pins them (and their dependencies) with hashes.
 dependencies = [
     "mcp>=1.0,<2",
-    "sentence-transformers>=2.2.0",
     "starlette>=0.37.0",
     "uvicorn>=0.30.0",
     "pydantic>=2.0",
@@ -15,6 +15,10 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Local sentence-transformers embeddings of the v1 runtime (pulls in PyTorch). The v2 server does not use them.
+legacy = [
+    "sentence-transformers>=2.2.0",
+]
 crypto = [
     "cryptography>=42.0",
 ]

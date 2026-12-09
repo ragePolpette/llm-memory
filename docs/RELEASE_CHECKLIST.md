@@ -22,14 +22,16 @@ Use this before:
 - [ ] run `ruff check src tests`
 - [ ] run `pytest -q`
 - [ ] run `pytest --cov=src --cov-report=term-missing --cov-report=xml -q`
-- [ ] run `pytest tests/test_golden_path.py -q`
+- [ ] run `pytest tests/test_contract_http.py -q`
+- [ ] confirm CI is green on both jobs (ubuntu-latest and Debian 12)
+- [ ] regenerate `requirements.lock` if `pyproject.toml` dependencies changed
 - [ ] confirm Docker configuration is valid with `docker compose config`
 - [ ] verify the quickstart still matches the shipped runtime
 
 ## Product Surface
 
 - [ ] confirm `README.md` describes the active runtime and tool surface
-- [ ] confirm `QUICKSTART.md` is aligned with the verified golden path
+- [ ] confirm `QUICKSTART.md` is aligned with the shipped tools
 - [ ] confirm `DOCKER_GUIDE.md` is aligned with the active container setup
 - [ ] confirm `CONTRIBUTING.md` still matches the branch and PR workflow
 - [ ] confirm `LICENSE` is present and correct
@@ -39,7 +41,7 @@ Use this before:
 - [ ] verify stdio startup: `python -m src.mcp_server.server`
 - [ ] verify HTTP startup: `python -m src.mcp_server.http_server`
 - [ ] verify `GET /health` responds with status `ok`
-- [ ] verify local import/export paths still resolve under `MEMORY_IMPORT_EXPORT_BASE_DIR`
+- [ ] verify a recall with the embedding provider unreachable answers from text within seconds
 
 ## Release Artifacts
 

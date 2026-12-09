@@ -12,8 +12,6 @@ python -m eval.abstention.run --hybrid --set holdout
 
 `holdout.py` has 8 memories and 2 for isolation, 23 questions. The table describes `cases.py`.
 
-Needs SQLite 3.43 or newer, like the v2 store (`contentless_delete`).
-
 | Category | Questions | Right outcome |
 |---|---|---|
 | answerable | 14 | the expected item is returned |
