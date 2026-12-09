@@ -32,6 +32,10 @@ DEFAULT_KEY_ENV = "FIREWORKS_API_KEY"
 DEFAULT_QUERY_PREFIX = "Instruct: Given a question, retrieve the project notes that answer it\nQuery: "
 
 
+# Worth retrying: the same request may succeed in a moment. 501 and other 4xx will not.
+_TRANSIENT_HTTP = frozenset({408, 425, 429, 500, 502, 503, 504})
+
+
 class EmbeddingError(RuntimeError):
     """The provider could not return vectors. Items stay queued; search falls back to text."""
 
@@ -60,6 +64,10 @@ class EmbeddingSettings:
     batch_size: int = 64
     timeout_s: float = 30.0
     max_retries: int = 4
+    # The query of a recall is on the agent's critical path: fail fast and let recall
+    # answer from text. Background indexing keeps the patient policy above.
+    query_timeout_s: float = 5.0
+    query_max_retries: int = 1
     max_chars: int = 8000  # per text; longer texts are cut, the full text stays in the store
     provider: str = ""
 
@@ -80,15 +88,20 @@ class EmbeddingSettings:
             value = env.get(f"MEMORY_EMBEDDING_{name}")
             return default if value in (None, "") else value
 
+        # Set but empty means "send no key" (a local server); unset means the default.
+        key_env = env.get("MEMORY_EMBEDDING_API_KEY_ENV")
+
         return cls(
             base_url=get("BASE_URL", defaults.base_url),
             model=get("MODEL", defaults.model),
             dim=int(get("DIM", defaults.dim)),
-            api_key_env=get("API_KEY_ENV", defaults.api_key_env),
+            api_key_env=defaults.api_key_env if key_env is None else key_env.strip(),
             query_prefix=get("QUERY_PREFIX", defaults.query_prefix),
             send_dimensions=str(get("SEND_DIMENSIONS", "true")).lower() in ("1", "true", "yes"),
             batch_size=int(get("BATCH_SIZE", defaults.batch_size)),
             timeout_s=float(get("TIMEOUT_S", defaults.timeout_s)),
+            query_timeout_s=float(get("QUERY_TIMEOUT_S", defaults.query_timeout_s)),
+            query_max_retries=int(get("QUERY_RETRIES", defaults.query_max_retries)),
             provider=get("PROVIDER", ""),
         )
 
@@ -116,15 +129,19 @@ class OpenAICompatibleEmbeddings:
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         out: list[list[float]] = []
         for start in range(0, len(texts), self.settings.batch_size):
-            out.extend(self._request(list(texts[start:start + self.settings.batch_size])))
+            out.extend(self._request(list(texts[start:start + self.settings.batch_size]),
+                                     timeout_s=self.settings.timeout_s, max_retries=self.settings.max_retries,
+                                     max_delay_s=60.0))
         return out
 
     def embed_query(self, text: str) -> list[float]:
-        return self._request([self.settings.query_prefix + text])[0]
+        return self._request([self.settings.query_prefix + text], timeout_s=self.settings.query_timeout_s,
+                             max_retries=self.settings.query_max_retries, max_delay_s=1.0)[0]
 
     # -- transport --------------------------------------------------------------
 
-    def _request(self, texts: list[str]) -> list[list[float]]:
+    def _request(self, texts: list[str], *, timeout_s: float, max_retries: int,
+                 max_delay_s: float) -> list[list[float]]:
         if not texts:
             return []
         texts = [(t or " ")[: self.settings.max_chars] for t in texts]
@@ -142,11 +159,11 @@ class OpenAICompatibleEmbeddings:
         while True:
             try:
                 request = urllib.request.Request(url, data=data, headers=headers, method="POST")
-                with urllib.request.urlopen(request, timeout=self.settings.timeout_s) as response:
+                with urllib.request.urlopen(request, timeout=timeout_s) as response:
                     payload = json.loads(response.read().decode())
                 return self._parse(payload, len(texts))
             except urllib.error.HTTPError as exc:
-                retryable = exc.code == 429 or exc.code >= 500
+                retryable = exc.code in _TRANSIENT_HTTP
                 detail = f"HTTP {exc.code}"
                 retry_after = exc.headers.get("Retry-After") if exc.headers else None
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -155,11 +172,13 @@ class OpenAICompatibleEmbeddings:
             except (ValueError, KeyError, TypeError) as exc:
                 raise EmbeddingError(f"invalid response from {self.provider}: {exc}") from None
             attempt += 1
-            if not retryable or attempt > self.settings.max_retries:
+            if not retryable or attempt > max_retries:
                 raise EmbeddingError(f"{self.provider} embeddings failed: {detail}")
             delay = min(30.0, 0.5 * 2 ** (attempt - 1)) + random.uniform(0, 0.25)
             if retry_after and retry_after.isdigit():
                 delay = max(delay, min(60.0, float(retry_after)))
+            if delay > max_delay_s:  # e.g. Retry-After longer than a query can wait
+                raise EmbeddingError(f"{self.provider} embeddings failed: {detail}")
             self._sleep(delay)
 
     def _parse(self, payload: dict, expected: int) -> list[list[float]]:
