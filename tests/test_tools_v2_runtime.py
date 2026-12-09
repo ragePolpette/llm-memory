@@ -88,7 +88,8 @@ def test_json_log_format(capsys):
         logging.getLogger("src.store_v2.indexer").warning("embedding pass stopped: %s", "HTTP 503")
         lines = [json.loads(line) for line in capsys.readouterr().err.strip().splitlines()]
         assert lines[0]["event"] == "memory.tool" and lines[0]["tool"] == "memory.get" and lines[0]["level"] == "info"
-        assert lines[1]["event"] == "embedding pass stopped: HTTP 503" and lines[1]["level"] == "warning"
+        assert lines[1]["event"] == "log" and lines[1]["level"] == "warning"
+        assert lines[1]["message"] == "embedding pass stopped: HTTP 503"
         assert lines[1]["logger"] == "src.store_v2.indexer"
     finally:
         configure_logging(fmt="console")
