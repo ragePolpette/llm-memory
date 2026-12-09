@@ -20,3 +20,17 @@ jobs:
         run: ruff check src tests
       - name: Test
         run: pytest --cov=src --cov-report=term-missing -q
+
+  # The store must run on the SQLite of Debian 12 (3.40), not only on the newer one of
+  # ubuntu-latest: Debian 12 based images are a common deployment target.
+  test-debian-12-sqlite:
+    runs-on: ubuntu-latest
+    container: python:3.11-slim-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: SQLite version
+        run: python -c "import sqlite3; print(sqlite3.sqlite_version)"
+      - name: Test
+        run: pytest -q -p no:cacheprovider
