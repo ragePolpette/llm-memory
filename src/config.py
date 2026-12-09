@@ -326,11 +326,17 @@ class Config(BaseModel):
         }
 
 
-def get_config() -> Config:
-    """Build and return the configuration from the environment."""
+def get_config(*, create_dirs: bool = True) -> Config:
+    """Build and return the configuration from the environment.
+
+    The v2 servers read only the transport settings from it and pass create_dirs=False:
+    the directories below belong to the v1 runtime (models, import/export) and must not
+    be created next to read-only code.
+    """
 
     config = Config()
-    config.ensure_runtime_dirs()
+    if create_dirs:
+        config.ensure_runtime_dirs()
     os.environ.setdefault("MCP_MODELS_DIR", str(config.mcp_models_dir))
     os.environ.setdefault("HF_HOME", str(config.hf_home))
     os.environ.setdefault("TRANSFORMERS_CACHE", str(config.transformers_cache))

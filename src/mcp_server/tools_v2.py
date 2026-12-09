@@ -10,18 +10,27 @@
 
 Results are JSON. Errors come back as {"ok": false, "error": {code, message, details}}
 with isError set, so the agent can read what to change and retry.
+
+Every call logs one `memory.tool` event (tool, outcome, project, duration, counts), never
+the content, the query or the arguments' values.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import time
 from typing import Any, Callable
+
+import structlog
 
 from mcp.server import Server
 from mcp.types import CallToolResult, TextContent, Tool
 
 from src.store_v2.service import Caller, MemoryServiceV2, ServiceError
 from src.store_v2.store import MEMORY_TYPES
+
+log = structlog.get_logger("llm_memory.tools")
 
 _PROJECT = {"type": "string", "description": "Project id, e.g. 'yesod'. '__global__' holds rules valid everywhere."}
 _AGENT = {"type": "string", "description": "Name of the calling agent or harness, e.g. 'claude-code'."}
@@ -207,22 +216,56 @@ def _result(payload: dict, *, error: bool = False) -> CallToolResult:
     return CallToolResult(content=[TextContent(type="text", text=text)], structuredContent=payload, isError=error)
 
 
+# TypeErrors raised by Python when the arguments do not match the operation's signature
+_SIGNATURE_ERROR = ("unexpected keyword argument", "required keyword-only argument", "required positional argument",
+                    "got multiple values for")
+
+
+def _log_call(name: str, agent: str, arguments: dict, payload: dict, started: float) -> None:
+    """One event per call: what happened, never what was written or asked."""
+
+    fields: dict[str, Any] = {
+        "tool": name,
+        "agent": agent,
+        "ok": payload.get("ok", False),
+        "project_id": payload.get("project_id") or arguments.get("project_id"),
+        "duration_ms": round((time.monotonic() - started) * 1000, 1),
+    }
+    if not fields["ok"]:
+        fields["error_code"] = payload.get("error", {}).get("code")
+    elif name == "memory.recall":
+        fields.update(items=len(payload.get("items", [])), mode=payload.get("mode"),
+                      degraded=bool(payload.get("degraded")), best_similarity=payload.get("best_similarity"))
+    elif name == "memory.save":
+        fields.update(type=arguments.get("type"), created=payload.get("created"),
+                      superseded=bool(payload.get("superseded")))
+    elif name == "memory.note":
+        fields.update(event_type=arguments.get("event_type") or "observation", seen_before=payload.get("seen_before"))
+    elif name == "memory.list":
+        fields.update(count=payload.get("count"))
+    (log.info if fields["ok"] else log.warning)("memory.tool", **fields)
+
+
 def call(service: MemoryServiceV2, name: str, arguments: dict[str, Any] | None) -> CallToolResult:
     """Run one tool call. Separate from the MCP server so it can be tested directly."""
 
+    started = time.monotonic()
     arguments = dict(arguments or {})
-    if name not in _TOOL_NAMES:
-        return _result({"ok": False, "error": {"code": "unknown_tool", "message": f"unknown tool {name!r}",
-                                               "details": {"tools": sorted(_TOOL_NAMES)}}}, error=True)
     agent = str(arguments.pop("agent_id", "") or "agent").strip()[:64] or "agent"
-    caller = Caller(actor=agent)
-    try:
-        payload = _dispatch(service)[name](caller, **arguments)
-    except ServiceError as exc:
-        return _result({"ok": False, "error": exc.to_dict()}, error=True)
-    except TypeError as exc:  # unexpected or missing argument
-        return _result({"ok": False, "error": {"code": "invalid_argument", "message": str(exc)}}, error=True)
-    return _result({"ok": True, **payload})
+    if name not in _TOOL_NAMES:
+        payload = {"ok": False, "error": {"code": "unknown_tool", "message": f"unknown tool {name!r}",
+                                          "details": {"tools": sorted(_TOOL_NAMES)}}}
+    else:
+        try:
+            payload = {"ok": True, **_dispatch(service)[name](Caller(actor=agent), **arguments)}
+        except ServiceError as exc:
+            payload = {"ok": False, "error": exc.to_dict()}
+        except TypeError as exc:
+            if not any(marker in str(exc) for marker in _SIGNATURE_ERROR):
+                raise  # a bug, not a bad argument: let the MCP layer report it as an internal error
+            payload = {"ok": False, "error": {"code": "invalid_argument", "message": str(exc)}}
+    _log_call(name, agent, arguments, payload, started)
+    return _result(payload, error=not payload["ok"])
 
 
 def register_tools_v2(server: Server, service: MemoryServiceV2) -> None:
@@ -232,4 +275,6 @@ def register_tools_v2(server: Server, service: MemoryServiceV2) -> None:
 
     @server.call_tool(validate_input=False)
     async def call_tool(name: str, arguments: dict) -> CallToolResult:
-        return call(service, name, arguments)
+        # The service does blocking work (SQLite, the embedding provider for recall): keep it
+        # off the event loop, so one slow call never stalls the other sessions or /health.
+        return await asyncio.to_thread(call, service, name, arguments)

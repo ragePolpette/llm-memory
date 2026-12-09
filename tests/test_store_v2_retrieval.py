@@ -27,6 +27,7 @@ class FakeServer:
         self.script: list[int] = []  # status codes to answer before succeeding
         self.wrong_dim = False
         self.reverse = False
+        self.retry_after = "0"
         server = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -37,7 +38,7 @@ class FakeServer:
                     code = server.script.pop(0)
                     self.send_response(code)
                     if code == 429:
-                        self.send_header("Retry-After", "0")
+                        self.send_header("Retry-After", server.retry_after)
                     self.end_headers()
                     self.wfile.write(b'{"error": "nope"}')
                     return
@@ -105,17 +106,35 @@ def test_adapter_orders_by_index(server):
 
 def test_adapter_retries_rate_limits_and_server_errors(server):
     server.script = [429, 503]
-    assert _client(server).embed_query("x") == [1.0] * 4
+    assert _client(server).embed_documents(["x"]) == [[1.0] * 4]
     assert len(server.requests) == 3
 
 
 def test_adapter_gives_up_and_does_not_retry_client_errors(server):
     server.script = [500, 500, 500]
     with pytest.raises(EmbeddingError, match="HTTP 500"):
+        _client(server).embed_documents(["x"])
+    for code in (400, 501):  # not transient: one request only
+        server.requests.clear()
+        server.script = [code]
+        with pytest.raises(EmbeddingError, match=f"HTTP {code}"):
+            _client(server).embed_documents(["x"])
+        assert len(server.requests) == 1
+
+
+def test_query_embedding_fails_fast(server):
+    # a recall waits for its query vector: one retry at most, never a long Retry-After
+    server.script = [503, 503]
+    with pytest.raises(EmbeddingError, match="HTTP 503"):
         _client(server).embed_query("x")
+    assert len(server.requests) == 2
     server.requests.clear()
-    server.script = [400]
-    with pytest.raises(EmbeddingError, match="HTTP 400"):
+    server.script = [503]
+    assert _client(server).embed_query("x") == [1.0] * 4
+    server.requests.clear()
+    server.script = [429]
+    server.retry_after = "30"
+    with pytest.raises(EmbeddingError, match="HTTP 429"):
         _client(server).embed_query("x")
     assert len(server.requests) == 1
 
@@ -142,9 +161,21 @@ def test_settings_from_env():
     })
     assert settings.base_url == "http://localhost:11434/v1" and settings.provider == "localhost:11434"
     assert settings.dim == 768 and settings.send_dimensions is False
+    assert settings.api_key_env == ""  # set but empty: no key is sent, not the Fireworks default
     defaults = EmbeddingSettings.from_env({})
     assert defaults.model == "fireworks/qwen3-embedding-8b" and defaults.dim == 1024
-    assert defaults.provider == "api.fireworks.ai"
+    assert defaults.provider == "api.fireworks.ai" and defaults.api_key_env == "FIREWORKS_API_KEY"
+    assert defaults.query_timeout_s == 5.0 and defaults.query_max_retries == 1
+    tuned = EmbeddingSettings.from_env({"MEMORY_EMBEDDING_QUERY_TIMEOUT_S": "2.5", "MEMORY_EMBEDDING_QUERY_RETRIES": "0"})
+    assert tuned.query_timeout_s == 2.5 and tuned.query_max_retries == 0
+
+
+def test_empty_key_env_sends_no_key_even_if_fireworks_key_is_set(server, monkeypatch):
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fw-should-not-leak")
+    settings = EmbeddingSettings.from_env({"MEMORY_EMBEDDING_BASE_URL": server.url, "MEMORY_EMBEDDING_DIM": "4",
+                                           "MEMORY_EMBEDDING_API_KEY_ENV": ""})
+    OpenAICompatibleEmbeddings(settings, _sleep=lambda _s: None).embed_query("x")
+    assert server.requests[0]["auth"] is None
 
 
 # -- a deterministic "semantic" client: words map to concepts ---------------------
@@ -224,6 +255,53 @@ def test_indexer_embeds_queue_and_survives_provider_failure(store):
     assert outcome.embedded == 2 and outcome.remaining == 0 and outcome.error is None
     assert store.active_embedding_version()["version_id"] == indexer.version_id
     assert len(ids) == 5
+
+
+def test_indexer_skips_a_bad_item_and_keeps_the_queue_moving(store):
+    bad = _memory(store, "zzz")  # ConceptsZero returns a zero vector for it
+    good = [_memory(store, f"Il sistema usa PostgreSQL numero {i}.") for i in range(3)]
+
+    class ConceptsZero(ConceptClient):
+        def _embed(self, text):
+            return [0.0] * self.dim if text.startswith("zzz") else super()._embed(text)
+
+    indexer = EmbeddingIndexer(store, ConceptsZero(), batch_size=2)
+    outcome = indexer.run_once()
+    assert outcome.embedded == 3 and outcome.skipped == 1 and outcome.error is None
+    assert outcome.remaining == 0  # the bad item is set aside, not retried in a loop
+    assert indexer.run_once().embedded == 0
+    assert store.missing_embeddings(indexer.version_id) == [("memory", bad, "zzz")]
+    assert len(good) == 3
+
+
+def test_indexer_skips_items_removed_after_queueing(store):
+    memory_id = _memory(store, "Il sistema usa PostgreSQL.")
+    indexer = EmbeddingIndexer(store, ConceptClient())
+    store.missing_embeddings = lambda version_id, limit=100: [("episode", "gone", "testo")][:limit]
+    outcome = indexer.run_once()
+    assert outcome.skipped == 1 and outcome.error is None and memory_id
+
+
+def test_indexer_loop_survives_unexpected_errors(store):
+    import asyncio
+
+    indexer = EmbeddingIndexer(store, ConceptClient())
+    calls = []
+
+    def flaky(**_kw):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database is locked")
+        raise asyncio.CancelledError
+
+    indexer.run_once = flaky
+
+    async def main():
+        await indexer.run_forever(interval_s=0.01)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(main())
+    assert len(calls) == 2  # the first error did not end the loop
 
 
 def test_indexer_requeues_everything_on_provider_change(store):
@@ -321,6 +399,29 @@ def test_degrades_to_text_when_provider_fails_or_is_missing(store, corpus):
     assert result.items[0].id == ids["ticket"]
     plain = HybridRetriever(store).recall("TS-4471", [PROJECT])
     assert plain.mode == "text" and plain.degraded and plain.items[0].id == ids["ticket"]
+
+
+def test_vector_search_pauses_after_a_provider_failure(store, corpus):
+    client, ids = corpus
+    now = [100.0]
+    queries = []
+    original = client.embed_query
+
+    def counting(text):
+        queries.append(text)
+        return original(text)
+
+    client.embed_query = counting
+    retriever = HybridRetriever(store, client, pause_after_failure_s=30, clock=lambda: now[0])
+    client.fail = True
+    assert "provider down" in retriever.recall("TS-4471", [PROJECT]).degraded
+    client.fail = False
+    paused = retriever.recall("TS-4471", [PROJECT])
+    assert paused.mode == "text" and "paused" in paused.degraded and paused.items[0].id == ids["ticket"]
+    assert len(queries) == 1  # the provider was not called again during the pause
+    now[0] += 31
+    assert retriever.recall("TS-4471", [PROJECT]).mode == "hybrid"
+    assert len(queries) == 2
 
 
 def test_unembedded_items_still_found_by_text(store, corpus):

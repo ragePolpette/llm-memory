@@ -7,8 +7,22 @@ All meaningful user-visible changes should be summarized here when cutting a pub
 ### Added
 
 - `memory.recall` reports each item's `similarity` and the answer's `best_similarity`. Deciding that nothing answers the question is left to the calling agent.
+- Every tool call logs one `memory.tool` event (tool, outcome, project, duration, counts; never content or queries). `MEMORY_LOG_FORMAT=json` writes all logs as one JSON object per line.
+- `MEMORY_EMBEDDING_QUERY_TIMEOUT_S` (default 5) and `MEMORY_EMBEDDING_QUERY_RETRIES` (default 1) bound how long a recall waits for its query vector.
+- Writes that state a secret in prose ("the db password is …", "la password del db è …") are rejected like `password = …`.
 
 ### Fixed
+
+- The v2 store works on SQLite 3.37 and newer (Debian 12, Ubuntu 22.04): its full-text tables no longer use `contentless_delete` (SQLite 3.43+), which kept the server from starting. Schema migration 2 converts databases created with the previous tables, rebuilding the index from the stored rows.
+- A recall no longer blocks the server: tool calls run off the event loop, the query embedding fails fast, and after a provider failure vector search pauses for 30 seconds while recall answers from text. Before, every recall with an unreachable provider waited for all retries (minutes with a hanging provider) and stalled every other session and `/health`.
+- The background indexer no longer stops for good on a store error: an item that cannot be embedded (e.g. a zero vector) is set aside and the queue moves on; unexpected errors are logged and retried.
+- Only transient HTTP errors (408, 425, 429, 500, 502, 503, 504) are retried by the embedding adapter.
+- `MEMORY_EMBEDDING_API_KEY_ENV=` (set and empty) sends no key, as documented, instead of falling back to `FIREWORKS_API_KEY`.
+- `memory.list` with `kind=memory` applies `since` before `limit`.
+- `include_closed` and `include_global` must be booleans: the string `"false"` was read as true.
+- A `TypeError` raised inside an operation is reported as an internal error instead of `invalid_argument`.
+- The v2 HTTP server no longer creates the v1 directories (models, import/export) next to the code at startup.
+- Warnings of the v2 store, indexer and recall reach the log in the configured format.
 
 - HTTP server no longer crashes at startup: the lifespan logged startup diagnostics through the standard library logger with keyword arguments and raised `TypeError`.
 - The stdio server writes logs to stderr only; stdout is reserved for JSON-RPC messages.

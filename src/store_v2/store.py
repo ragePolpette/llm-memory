@@ -473,7 +473,7 @@ class MemoryStore:
         return memory
 
     def list_memories(self, project_id: str, *, active_only: bool = True, type: Optional[str] = None,
-                      limit: int = 100) -> list[dict]:
+                      since: Optional[str] = None, limit: int = 100) -> list[dict]:
         sql = ["SELECT * FROM memories WHERE project_id = ?"]
         params: list = [project_id]
         if active_only:
@@ -481,6 +481,9 @@ class MemoryStore:
         if type:
             sql.append("AND type = ?")
             params.append(type)
+        if since:
+            sql.append("AND updated_at >= ?")
+            params.append(since)
         sql.append("ORDER BY updated_at DESC, id LIMIT ?")
         params.append(max(1, min(int(limit), 500)))
         return [self._memory_row(row) for row in self._read(" ".join(sql), params)]

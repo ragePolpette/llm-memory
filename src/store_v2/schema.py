@@ -1,16 +1,26 @@
 """Schema of the v2 store, as numbered migrations tracked in PRAGMA user_version.
 
 Each migration runs once, in order, inside one transaction. Never edit a migration
-that has shipped: add a new one.
+that has shipped: add a new one. A migration is SQL text or a function of the connection.
+
+The schema needs SQLite with FTS5 and nothing newer than SQLite 3.37. Migration 1 first
+shipped contentless FTS5 tables (contentless_delete=1, SQLite 3.43+), which kept the
+store from starting on Debian 12 and Ubuntu 22.04. It was changed, as the one exception
+to the rule above, to create ordinary FTS5 tables; migration 2 converts the databases
+created by the first version, rebuilding the index from the base tables.
 """
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from typing import Callable, Union
 
 GLOBAL_PROJECT = "__global__"
 
-MIGRATIONS: list[tuple[int, str]] = [
+Migration = Union[str, Callable[[sqlite3.Connection], None]]
+
+MIGRATIONS: list[tuple[int, Migration]] = [
     (
         1,
         """
@@ -117,18 +127,16 @@ MIGRATIONS: list[tuple[int, str]] = [
         );
         CREATE INDEX ix_embeddings_scope ON embeddings(version_id, project_id);
 
-        -- Full-text indexes over the text an agent searches. External content tables,
-        -- kept in sync by triggers.
+        -- Full-text indexes over the text an agent searches, written by the store in the
+        -- same transaction as the row; the *_fts_map tables link FTS rowids to item ids.
         CREATE VIRTUAL TABLE episodes_fts USING fts5(
             content, context, tags,
-            content='', contentless_delete=1,
             tokenize='unicode61 remove_diacritics 2 tokenchars ''-_'''
         );
         CREATE TABLE episodes_fts_map (rowid INTEGER PRIMARY KEY, episode_id TEXT NOT NULL UNIQUE);
 
         CREATE VIRTUAL TABLE memories_fts USING fts5(
             statement, why, how, tags,
-            content='', contentless_delete=1,
             tokenize='unicode61 remove_diacritics 2 tokenchars ''-_'''
         );
         CREATE TABLE memories_fts_map (rowid INTEGER PRIMARY KEY, memory_id TEXT NOT NULL UNIQUE);
@@ -142,6 +150,54 @@ MIGRATIONS: list[tuple[int, str]] = [
         """,
     ),
 ]
+
+_FTS_TOKENIZE = "tokenize='unicode61 remove_diacritics 2 tokenchars ''-_'''"
+
+# fts table -> (columns, rowid map table, map id column, base row query, row -> column values)
+_FTS_TABLES = {
+    "episodes_fts": (
+        "content, context, tags", "episodes_fts_map", "episode_id",
+        "SELECT content, context, tags_json FROM episodes WHERE id = ?",
+        lambda row: (row[0], row[1], " ".join(json.loads(row[2] or "[]"))),
+    ),
+    "memories_fts": (
+        "statement, why, how, tags", "memories_fts_map", "memory_id",
+        "SELECT statement, why, how, tags_json FROM memories WHERE id = ?",
+        lambda row: (row[0], row[1], row[2], " ".join(json.loads(row[3] or "[]"))),
+    ),
+}
+
+
+def _rebuild_contentless_fts(conn: sqlite3.Connection) -> None:
+    """Replace contentless FTS5 tables (SQLite 3.43+ only) with ordinary ones.
+
+    Contentless tables keep no text, so the new index is filled from the base tables
+    through the rowid maps, keeping every rowid. Databases created by the current
+    migration 1 have nothing to convert.
+    """
+
+    for table, (columns, map_table, map_column, select, values) in _FTS_TABLES.items():
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()
+        if row is None or "contentless_delete" not in (row[0] or ""):
+            continue
+        rows = []
+        for rowid, item_id in conn.execute(f"SELECT rowid, {map_column} FROM {map_table}").fetchall():
+            base = conn.execute(select, (item_id,)).fetchone()
+            if base is not None:
+                rows.append((rowid, *values(base)))
+        try:
+            conn.execute(f"DROP TABLE {table}")
+        except sqlite3.OperationalError as exc:
+            raise RuntimeError(
+                f"{table} was created by SQLite 3.43 or newer and SQLite {sqlite3.sqlite_version} cannot convert "
+                f"it: open the database once with a newer SQLite to migrate it ({exc})"
+            ) from exc
+        conn.execute(f"CREATE VIRTUAL TABLE {table} USING fts5({columns}, {_FTS_TOKENIZE})")
+        marks = ",".join("?" for _ in range(columns.count(",") + 2))
+        conn.executemany(f"INSERT INTO {table}(rowid, {columns}) VALUES ({marks})", rows)
+
+
+MIGRATIONS.append((2, _rebuild_contentless_fts))
 
 LATEST_VERSION = MIGRATIONS[-1][0]
 
@@ -159,8 +215,11 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
             continue
         conn.execute("BEGIN IMMEDIATE")
         try:
-            for statement in _split_statements(sql):
-                conn.execute(statement)
+            if callable(sql):
+                sql(conn)
+            else:
+                for statement in _split_statements(sql):
+                    conn.execute(statement)
             conn.execute(f"PRAGMA user_version = {version}")
             conn.execute("COMMIT")
         except BaseException:

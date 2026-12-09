@@ -32,6 +32,8 @@ SECRETS = [
     (J("sk-", "ant-api03-abcdefghij", "klmnopqrstuvwxyz"), "anthropic_key"),
     (J("eyJhbGciOiJIUzI1NiJ9", ".eyJzdWIiOiIxMjM0NTY3ODkwIn0", ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"), "jwt"),
     (J("xo", "xb-1234567890-abcdefghij"), "slack_token"),
+    (J("La password del db è ", "Xk9#pLm2", "Qw8z"), "credential_prose"),
+    (J("the staging api key is ", "q8Zr2mTb", "Lx61"), "credential_prose"),
 ]
 
 CLEAN = [
@@ -47,6 +49,9 @@ CLEAN = [
     "password: changeme",
     "secret_key = os.environ['SECRET_KEY']",
     "sk-learn è la libreria",
+    "La password del db è nel vault, alla voce db.dev.main.",
+    "The token is stored in the FIREWORKS_API_KEY variable.",
+    "Il secret è scaduto ieri.",
     "",
 ]
 
@@ -109,6 +114,9 @@ CALLER = Caller(actor="t")
     (lambda s: s.supersede(CALLER, memory_id="missing", reason="r"), "not_found"),
     (lambda s: s.recall(CALLER, project_id="prj", query="x", kinds=["file"]), "invalid_argument"),
     (lambda s: s.recall(CALLER, project_id="prj", query="x", budget_chars=10), "invalid_argument"),
+    (lambda s: s.recall(CALLER, project_id="prj", query="x", include_closed="false"), "invalid_argument"),
+    (lambda s: s.recall(CALLER, project_id="prj", query="x", include_global=1), "invalid_argument"),
+    (lambda s: s.list(CALLER, project_id="prj", include_closed="yes"), "invalid_argument"),
     (lambda s: s.projects(CALLER, action="delete"), "invalid_argument"),
     (lambda s: s.list(CALLER, project_id="prj", kind="file"), "invalid_argument"),
     (lambda s: s.list(CALLER, project_id="prj", limit=0), "invalid_argument"),
@@ -178,3 +186,15 @@ def test_list_since_filters(service):
     assert service.list(CALLER, project_id="prj", since="2999-01-01")["items"] == []
     assert service.list(CALLER, project_id="prj", kind="memory", since="2999-01-01T00:00:00Z")["items"] == []
     assert service.list(CALLER, project_id="prj", kind="memory", since="2000-01-01")["count"] == 1
+
+
+def test_list_since_is_applied_before_the_limit(service):
+    first = service.save(CALLER, project_id="prj", type="fact", statement="Primo.")
+    service.store._conn.execute("UPDATE memories SET updated_at = '2001-01-01T00:00:00+00:00' WHERE id = ?",
+                                (first["id"],))
+    for i in range(3):
+        service.save(CALLER, project_id="prj", type="fact", statement=f"Recente {i}.")
+    old = service.list(CALLER, project_id="prj", kind="memory", since="2000-01-01", limit=10)
+    assert old["count"] == 4
+    recent = service.list(CALLER, project_id="prj", kind="memory", since="2020-01-01", limit=2)
+    assert recent["count"] == 2 and first["id"] not in [item["id"] for item in recent["items"]]

@@ -43,6 +43,13 @@ _ASSIGNMENT = re.compile(
     r"|client[_-]?secret|auth[_-]?key)[a-z0-9_.-]*)[\"']?\s*(?:=|:|=>)\s*[\"']?([^\s\"',;}{)(]{8,})"
 )
 
+# The same in prose: "the db password is <value>", "la password del db è <value>". The
+# value must still look random (see _looks_secret), so "the token is in the vault" passes.
+_PROSE = re.compile(
+    r"(?i)\b(?:password|passwd|passphrase|pwd|token|secret|api[ _-]?key|access[ _-]?key)\b[^.\n:=]{0,40}?"
+    r"\s(?:is|was|è|e'|era|=)\s+[\"'`]?([^\s\"'`,;]{8,})"
+)
+
 _PLACEHOLDER = re.compile(
     r"(?i)^(?:<[^>]*>|\$\{[^}]*\}|\$[A-Z_][A-Z0-9_]*|%[^%]+%|\{\{[^}]*\}\}|x{3,}|\*{3,}|\.{3,}|changeme|redacted"
     r"|\[redacted[^\]]*\]|your[_-].*|example.*|dummy.*|placeholder.*|none|null|true|false|undefined|os\.environ.*"
@@ -85,6 +92,10 @@ def scan_text(text: str) -> list[str]:
     for match in _ASSIGNMENT.finditer(text):
         if _looks_secret(match.group(2)):
             kinds.append("credential_assignment")
+            break
+    for match in _PROSE.finditer(text):
+        if _looks_secret(match.group(1).rstrip(".")):
+            kinds.append("credential_prose")
             break
     return list(dict.fromkeys(kinds))
 
