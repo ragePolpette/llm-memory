@@ -15,18 +15,18 @@ For development (tests, lint) use `pip install -e ".[dev]"` instead.
 ## 2. Configure
 
 ```bash
-export LLM_MEMORY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export LLM_MEMORY_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"   # optional: only for /admin/*
 export FIREWORKS_API_KEY=...        # optional: vector recall with Fireworks qwen3-embedding-8b
 ```
 
-Keep the token: every client needs it. Without `FIREWORKS_API_KEY`, recall works on full-text search and reports `degraded`; set `MEMORY_EMBEDDING=off` to never contact a provider, or point `MEMORY_EMBEDDING_*` at a local Ollama (see [.env.example](.env.example)). The server reads only the process environment; `.env` files are not loaded.
+MCP clients need no token on loopback. `LLM_MEMORY_ADMIN_TOKEN` is only for the `/admin/*` endpoints (step "Inspect"); set `LLM_MEMORY_API_TOKEN` as well only if you want `/mcp` itself to require a bearer token (mandatory for a non-loopback bind), and then every client needs it. Without `FIREWORKS_API_KEY`, recall works on full-text search and reports `degraded`; set `MEMORY_EMBEDDING=off` to never contact a provider, or point `MEMORY_EMBEDDING_*` at a local Ollama (see [.env.example](.env.example)). The server reads only the process environment; `.env` files are not loaded.
 
 ## 3. Run
 
 ```bash
 python -m src.mcp_server.http_server
 curl http://127.0.0.1:8767/health
-curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" http://127.0.0.1:8767/health   # with diagnostics
+curl -H "Authorization: Bearer $LLM_MEMORY_ADMIN_TOKEN" http://127.0.0.1:8767/health   # with diagnostics
 ```
 
 The store is created at `./data/memory-v2.db` (`MEMORY_STORE_PATH`). `scripts/serve.py` is a cross-platform launcher (`--transport stdio`, `--port 9000`).
@@ -38,11 +38,7 @@ Claude Code, in the project's `.mcp.json`:
 ```json
 {
   "mcpServers": {
-    "llm-memory": {
-      "type": "http",
-      "url": "http://127.0.0.1:8767/mcp",
-      "headers": { "Authorization": "Bearer ${LLM_MEMORY_API_TOKEN}" }
-    }
+    "llm-memory": { "type": "http", "url": "http://127.0.0.1:8767/mcp" }
   }
 }
 ```
@@ -52,10 +48,9 @@ Codex, in `~/.codex/config.toml`:
 ```toml
 [mcp_servers.llm-memory]
 url = "http://127.0.0.1:8767/mcp"
-bearer_token_env_var = "LLM_MEMORY_API_TOKEN"
 ```
 
-The variable must be set in the environment that starts the client.
+The token header is needed only when the server runs with `LLM_MEMORY_API_TOKEN`. Then add `"headers": { "Authorization": "Bearer ${LLM_MEMORY_API_TOKEN}" }` to the Claude Code entry and `bearer_token_env_var = "LLM_MEMORY_API_TOKEN"` to the Codex one; the variable must be set in the environment that starts the client.
 
 ## 5. First calls
 
@@ -100,9 +95,11 @@ Then add the agent instructions from the README ("Using it as the agent's memory
 ## Inspect
 
 ```bash
-curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" "http://127.0.0.1:8767/admin/projects"
-curl -H "Authorization: Bearer $LLM_MEMORY_API_TOKEN" "http://127.0.0.1:8767/admin/audit?limit=20"
+curl -H "Authorization: Bearer $LLM_MEMORY_ADMIN_TOKEN" "http://127.0.0.1:8767/admin/projects"
+curl -H "Authorization: Bearer $LLM_MEMORY_ADMIN_TOKEN" "http://127.0.0.1:8767/admin/audit?limit=20"
 ```
+
+`/admin/*` also accepts `LLM_MEMORY_API_TOKEN` when no admin token is set.
 
 ## Test
 

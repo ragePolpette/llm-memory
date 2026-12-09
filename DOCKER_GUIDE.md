@@ -4,10 +4,11 @@ The image runs the v2 HTTP server on Debian 12 (Python 3.11, SQLite 3.40) with t
 
 ## Start with Docker Compose
 
-The container binds to `0.0.0.0` internally, so the server requires a token; Compose refuses to start without it. Put the values in a `.env` file next to `docker-compose.yml` (Compose reads it) or export them:
+The container binds to `0.0.0.0` internally, so the server requires `LLM_MEMORY_API_TOKEN` (the MCP token); Compose refuses to start without it. The admin token does not satisfy this check because it does not protect `/mcp`. Put the values in a `.env` file next to `docker-compose.yml` (Compose reads it) or export them:
 
 ```bash
 export LLM_MEMORY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export LLM_MEMORY_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"   # optional, see below
 export FIREWORKS_API_KEY=...          # optional: vector recall
 docker compose up -d --build
 docker compose logs -f llm-memory
@@ -17,7 +18,9 @@ The port is published on the host loopback interface only:
 
 - `http://127.0.0.1:8767/health` (public)
 - `http://127.0.0.1:8767/mcp` (requires `Authorization: Bearer $LLM_MEMORY_API_TOKEN`)
-- `http://127.0.0.1:8767/admin/*` (requires the token)
+- `http://127.0.0.1:8767/admin/*` (requires `LLM_MEMORY_ADMIN_TOKEN` if set, otherwise the same API token)
+
+`LLM_MEMORY_ADMIN_TOKEN` is optional: the Compose file does not forward it, so to use it add `- LLM_MEMORY_ADMIN_TOKEN=${LLM_MEMORY_ADMIN_TOKEN:-}` to the service environment. With it, `/admin/*` can be used with a separate secret from the one the MCP clients carry.
 
 Without `FIREWORKS_API_KEY` recall is full-text only. `MEMORY_EMBEDDING=off` makes sure no memory text is sent anywhere. To use another provider, add the `MEMORY_EMBEDDING_*` variables of [.env.example](.env.example) to the service environment.
 

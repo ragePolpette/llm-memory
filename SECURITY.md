@@ -18,7 +18,7 @@ What the code does to reduce risk:
 - **Secrets never enter memory.** Writes containing what looks like a secret (API keys and tokens of common providers, private keys, JWTs, bearer tokens, credentials in URLs, `password = ...` assignments and the same stated in prose) are rejected before they reach the store or the embedding provider. The error names the field and the kind of secret, never the value. Detection favours precision: a missed secret is possible, so agents are told to describe where a secret lives instead of its value.
 - **Audit.** Every write and its audit row commit in one transaction. Rejected writes are audited with the field names and kinds, without content.
 - **Logs without content.** Each tool call logs the tool, outcome, project, duration and counts; never content, queries or argument values. The embedding key is read from the environment at request time and never logged.
-- **Transport.** The HTTP transport binds to `127.0.0.1` by default and restricts accepted `Host` and `Origin` headers (`MCP_MEMORY_ALLOWED_HOSTS`, `MCP_MEMORY_ALLOWED_ORIGINS`). With `LLM_MEMORY_API_TOKEN` set, `/mcp`, `/sse` and `/messages/` require the bearer token; `/admin/*` always requires it. The server refuses to bind to a non-loopback host without a token. `/health` returns diagnostics only to authenticated callers when a token is set.
+- **Transport.** The HTTP transport binds to `127.0.0.1` by default and restricts accepted `Host` and `Origin` headers (`MCP_MEMORY_ALLOWED_HOSTS`, `MCP_MEMORY_ALLOWED_ORIGINS`). Two optional bearer tokens: with `LLM_MEMORY_API_TOKEN` set, `/mcp`, `/sse` and `/messages/` require it. `/admin/*` always requires a token: `LLM_MEMORY_ADMIN_TOKEN` when set, otherwise `LLM_MEMORY_API_TOKEN`; when both are set either one is accepted. With neither, `/admin/*` answers `403`. The admin token never opens or protects the MCP endpoints, so a non-loopback bind still requires `LLM_MEMORY_API_TOKEN`; the server refuses to start without it. Tokens are compared in constant time. `/health` returns diagnostics only to callers presenting either token when a token is configured.
 - **Nothing is deleted silently.** Memories are closed, not deleted; episodes expire only when no memory cites them, and each expiry is audited.
 
 ## Data sent to third parties
@@ -27,7 +27,7 @@ Memory text (statements, reasons, episode content) and recall queries are sent t
 
 ## Not Covered
 
-- Fine-grained authorization: the bearer token is one shared secret, and agent identity (`agent_id`) is self-declared in tool arguments, so a client holding the token can write as any agent and in any project. Per-client tokens are planned.
+- Fine-grained authorization: the MCP bearer token is one shared secret (and the admin token another, for `/admin/*` only), and agent identity (`agent_id`) is self-declared in tool arguments, so a client holding the token can write as any agent and in any project. Per-client tokens are planned.
 - TLS: put a TLS-terminating reverse proxy in front of the server if traffic leaves the host. The Docker Compose file publishes port 8767 on `127.0.0.1` only and requires a token.
 - Encryption at rest of the v2 store: the SQLite file is plain; protect it with file permissions or disk encryption. v1 encrypted payloads are migrated as ciphertext and never sent for embedding.
 - A compromised host, malicious local users, or a malicious MCP client.
