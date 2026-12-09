@@ -1,8 +1,9 @@
-# Docker image for the HTTP MCP runtime.
-FROM python:3.11-slim
+# Docker image for the llm-memory v2 HTTP server.
+# Debian 12 base: the store needs SQLite 3.37+ with FTS5, which bookworm provides (3.40).
+FROM python:3.11-slim-bookworm
 
-LABEL maintainer="LLM Memory"
-LABEL description="Local-first MCP memory service with SQLite persistence"
+LABEL org.opencontainers.image.title="llm-memory" \
+      org.opencontainers.image.description="Cross-provider persistent memory for AI agents, served over MCP"
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
@@ -11,26 +12,21 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 
-COPY pyproject.toml README.md ./
-COPY src/ ./src/
-COPY scripts/ ./scripts/
+# Pinned, hash-checked runtime dependencies only (no PyTorch, no dev tools).
+COPY requirements.lock ./
+RUN pip install --require-hashes --only-binary :all: -r requirements.lock
 
-RUN pip install --upgrade pip && \
-    pip install -e ".[crypto]"
+COPY src/ ./src/
 
 RUN groupadd --system --gid 10001 app && \
     useradd --system --uid 10001 --gid app --home-dir /app --shell /usr/sbin/nologin app && \
-    mkdir -p /data/exchange /app/.local/models && \
-    chown -R app:app /data /app
+    mkdir -p /data && chown app:app /data
 
-ENV MEMORY_STORAGE_BACKEND=sqlite \
-    MEMORY_VECTOR_BACKEND=sqlite \
+# The token (LLM_MEMORY_API_TOKEN) and the embedding key (FIREWORKS_API_KEY) come from the
+# runtime environment, never from the image.
+ENV MEMORY_STORE_PATH=/data/memory-v2.db \
     MEMORY_SQLITE_PATH=/data/memory.db \
-    MEMORY_IMPORT_EXPORT_BASE_DIR=/data/exchange \
-    EMBEDDING_PROVIDER=hash-local \
-    EMBEDDING_MODEL=local-hash-v1 \
-    EMBEDDING_DIM=384 \
-    MEMORY_ALLOW_OUTBOUND_NETWORK=false \
+    MEMORY_LOG_FORMAT=json \
     MCP_MEMORY_HOST=0.0.0.0 \
     MCP_MEMORY_PORT=8767 \
     MCP_MEMORY_SSE_ENABLED=false

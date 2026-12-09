@@ -2,35 +2,37 @@
 
 ## Scope
 
-`llm-memory` is a local-first MCP memory service intended for a single workstation or a small trusted team. This policy covers the code in this repository: the MCP server (stdio and HTTP transports), the service layer, the SQLite storage and vector stores, the import/export paths, and the optional privacy and encryption helpers.
+`llm-memory` is a local-first MCP memory service for a single workstation or a small trusted team. This policy covers the code in this repository: the v2 MCP server (stdio and HTTP transports), the v2 store and its embedding adapter, and the v1 runtime kept for migration.
 
 ## Threat Model
 
 The design assumes:
 
-- the host running the service is trusted
-- clients that can reach the service are trusted
-- the service is not exposed to the public internet
+- the host running the service is trusted;
+- clients that can reach the service are trusted;
+- the service is not exposed to the public internet;
+- what agents write may be wrong or contain injected instructions: memory is data for the agent, not instructions.
 
 What the code does to reduce risk:
 
-- Outbound network calls are blocked by default (`MEMORY_ALLOW_OUTBOUND_NETWORK=false`); loopback connections remain allowed.
-- The HTTP transport binds to `127.0.0.1` by default and restricts accepted `Host` and `Origin` headers through `MCP_MEMORY_ALLOWED_HOSTS` and `MCP_MEMORY_ALLOWED_ORIGINS`.
-- Optional bearer token authentication (`LLM_MEMORY_API_TOKEN`) protects `/mcp`, `/sse` and `/messages/`; the `/admin/*` endpoints always require it. The server refuses to bind to a non-loopback host without a token.
-- Exports contain only entries the caller is allowed to read.
-- The stderr activity log records hashes and lengths, not content.
-- `memory.import` and `memory.export` paths must resolve under `MEMORY_IMPORT_EXPORT_BASE_DIR`.
-- A privacy policy can drop configured metadata keys and flag sensitive tags (`MEMORY_PRIVACY_*`).
-- Sensitive payloads can optionally be encrypted at rest with a key read from an environment variable (`MEMORY_ENCRYPTION_ENABLED`, `MEMORY_ENCRYPTION_KEY_ENV`).
-- Writes are recorded in an audit trail.
+- **Secrets never enter memory.** Writes containing what looks like a secret (API keys and tokens of common providers, private keys, JWTs, bearer tokens, credentials in URLs, `password = ...` assignments and the same stated in prose) are rejected before they reach the store or the embedding provider. The error names the field and the kind of secret, never the value. Detection favours precision: a missed secret is possible, so agents are told to describe where a secret lives instead of its value.
+- **Audit.** Every write and its audit row commit in one transaction. Rejected writes are audited with the field names and kinds, without content.
+- **Logs without content.** Each tool call logs the tool, outcome, project, duration and counts; never content, queries or argument values. The embedding key is read from the environment at request time and never logged.
+- **Transport.** The HTTP transport binds to `127.0.0.1` by default and restricts accepted `Host` and `Origin` headers (`MCP_MEMORY_ALLOWED_HOSTS`, `MCP_MEMORY_ALLOWED_ORIGINS`). With `LLM_MEMORY_API_TOKEN` set, `/mcp`, `/sse` and `/messages/` require the bearer token; `/admin/*` always requires it. The server refuses to bind to a non-loopback host without a token. `/health` returns diagnostics only to authenticated callers when a token is set.
+- **Nothing is deleted silently.** Memories are closed, not deleted; episodes expire only when no memory cites them, and each expiry is audited.
+
+## Data sent to third parties
+
+Memory text (statements, reasons, episode content) and recall queries are sent to the configured embedding provider: by default Fireworks (`api.fireworks.ai`). Choose the provider accordingly, use a local one (Ollama, llama.cpp, vLLM), or set `MEMORY_EMBEDDING=off` for full-text recall with no outbound traffic. `MEMORY_ALLOW_OUTBOUND_NETWORK` is a setting of the v1 runtime and has no effect on the v2 server.
 
 ## Not Covered
 
-- Fine-grained authorization: the bearer token is a single shared secret. Anyone holding it can act as any `agent_id`, because agent identity is self-declared in tool arguments. TLS is not provided; put a TLS-terminating reverse proxy in front of the server if traffic leaves the host. The provided Docker Compose file publishes port 8767 on `127.0.0.1` only and requires a token.
-- Encryption is off by default, requires the optional `crypto` extra, and applies only to payloads selected by the privacy policy. Metadata and the SQLite file itself are not encrypted as a whole. Passphrase-derived keys use a random salt stored in `<MEMORY_SQLITE_PATH>.salt`.
-- Protection against a compromised host, malicious local users, or a malicious MCP client.
-- Content quality: the service does not verify that stored memories are accurate or free of prompt injection.
-- Third-party dependencies and any external embedding provider you configure.
+- Fine-grained authorization: the bearer token is one shared secret, and agent identity (`agent_id`) is self-declared in tool arguments, so a client holding the token can write as any agent and in any project. Per-client tokens are planned.
+- TLS: put a TLS-terminating reverse proxy in front of the server if traffic leaves the host. The Docker Compose file publishes port 8767 on `127.0.0.1` only and requires a token.
+- Encryption at rest of the v2 store: the SQLite file is plain; protect it with file permissions or disk encryption. v1 encrypted payloads are migrated as ciphertext and never sent for embedding.
+- A compromised host, malicious local users, or a malicious MCP client.
+- Accuracy of stored memories and prompt injection carried by them.
+- Third-party dependencies (pinned with hashes in `requirements.lock`) and the embedding provider you configure.
 - Legacy scripts under `scripts/legacy/`.
 
 ## Reporting a Vulnerability

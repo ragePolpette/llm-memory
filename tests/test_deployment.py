@@ -55,6 +55,16 @@ def test_unused_dependencies_are_not_declared():
     names = {dep.split(">")[0].split("<")[0].split("=")[0].strip().lower() for dep in deps}
     assert "fastmcp" not in names
     assert "pyyaml" not in names
+    assert "sentence-transformers" not in names  # v1 only: the "legacy" extra
+
+
+def test_runtime_lock_covers_the_declared_dependencies():
+    deps = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
+    names = {dep.split(">")[0].split("<")[0].split("=")[0].strip().lower().replace("_", "-") for dep in deps}
+    lock = (PROJECT_ROOT / "requirements.lock").read_text(encoding="utf-8")
+    pinned = {line.split("==")[0].lower().replace("_", "-") for line in lock.splitlines() if "==" in line}
+    assert names <= pinned
+    assert all("--hash=sha256:" in block for block in lock.split("==")[1:])
 
 
 def test_mcp_transport_internals_are_isolated_in_adapter():

@@ -8,11 +8,10 @@ This project is a local-first MCP memory tool. The target is a single-user or sm
 
 ```bash
 pip install -e ".[dev]"
-cp .env.example .env
 pytest -q
 ```
 
-On Windows `cmd`, use `copy .env.example .env`.
+The server reads the process environment only; [.env.example](.env.example) lists the variables.
 
 Useful entrypoints:
 
@@ -40,11 +39,13 @@ pytest --cov=src --cov-report=term-missing --cov-report=xml -q
 
 Coverage is enforced at 82% through `pyproject.toml`. See [docs/QUALITY_GATE.md](docs/QUALITY_GATE.md).
 
-The golden path test covers `memory.add`, `memory.search`, `memory.export`, and `memory.import`:
+The v2 tool contract (the seven tools over real HTTP) is covered by:
 
 ```bash
-pytest tests/test_golden_path.py -q
+pytest tests/test_contract_http.py -q
 ```
+
+CI runs the suite on ubuntu-latest and on Debian 12 (SQLite 3.40): the store must not need SQLite features newer than 3.37.
 
 Also:
 
@@ -56,8 +57,9 @@ Also:
 
 - Never commit secrets, real `.env` files, encryption keys, or local databases. `.gitignore` excludes them; do not weaken it.
 - Use `.env.example` for new configuration keys, with safe defaults.
-- Prefer local-first defaults and do not add cloud assumptions to code, docs, or examples.
-- Keep outbound network blocking and import/export path confinement intact.
+- Never log content, queries or argument values; keep secret rejection ahead of any write or embedding request.
+- The embedding provider is configuration: keep full-text recall working with `MEMORY_EMBEDDING=off` and with the provider down.
+- New runtime dependencies go in `pyproject.toml` and `requirements.lock` (pinned, with hashes).
 - Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## Releases

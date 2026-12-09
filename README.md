@@ -1,37 +1,201 @@
 # llm-memory
 
-Local-first MCP memory server that gives agent workflows persistent, governed, scope-aware operational knowledge.
+Persistent memory for AI agents that works the same across clients and model providers. One MCP server, one SQLite file: Claude Code, Codex, Claude Desktop or any other MCP client read and write the same project memory.
 
 [![CI](https://github.com/ragePolpette/llm-memory/actions/workflows/ci.yml/badge.svg)](https://github.com/ragePolpette/llm-memory/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 
-It keeps two kinds of knowledge per project: raw notes of what happened (episodes) and structured memories that should guide future work (decisions, lessons, facts, constraints, preferences). Recall is hybrid: BM25 for exact identifiers, vectors for meaning. It works the same with any MCP client and any model.
+## Why
 
-## Overview
+Every agent harness has its own memory, and it stays inside that harness. `llm-memory` keeps what matters about a project outside any single client: a decision taken with Claude Code is recalled by Codex the next day, a preference saved once applies everywhere. Memory is per project, inspectable, audited, and never silently rewritten.
 
-Agents forget between sessions. `llm-memory` gives them a durable, inspectable memory per project, with a small tool surface an agent can use correctly without training: note what happened, save what matters, recall before acting, supersede what is no longer true.
+## What it stores
 
-## Features
+- **Episodes** (`memory.note`): what happened, as it happened. An error, a test run, an observation. Cheap and unfiltered. They expire after 60 days unless a memory cites them, or never with `ttl_days: 0`.
+- **Memories** (`memory.save`): what should guide future work. Five types: `decision`, `lesson`, `fact`, `constraint`, `preference`. One self-contained sentence, a `why` (required for decisions and lessons), optional `how`, impact, confidence and evidence (episodes, other memories, external references such as a PR URL).
+- **Projects**: every item belongs to one. `__global__` holds rules valid everywhere and is included in every recall. Writes to an unknown project are rejected, so a typo cannot create a new silo.
 
-- One SQLite file: episodes, memories with validity intervals and provenance, audit log, vectors, FTS5 indexes
-- Hybrid recall: BM25 and vector rankings fused with Reciprocal Rank Fusion, cut to a character budget
-- Remote embeddings through any OpenAI-compatible `/v1/embeddings` provider (default Fireworks `qwen3-embedding-8b`); switching provider is configuration and re-embeds everything in the background; recall falls back to text when the provider is down
-- Writes rejected when they contain a secret (keys, tokens, passwords, credentials in URLs)
-- Every write and its audit row in one transaction; rejected writes audited without their content
-- Contradictions close the old memory instead of deleting it, so history stays queryable
-- Episodes expire after 60 days unless a memory cites them
-- Bearer token authentication for the HTTP transport
+A memory that is no longer true is closed (`memory.supersede`, or `memory.save` with `supersedes`), not deleted: it leaves normal recall and stays available as history. An identical active memory is never stored twice.
+
+## How recall works
+
+`memory.recall` runs two searches and fuses them with Reciprocal Rank Fusion:
+
+- full-text (SQLite FTS5, BM25) for exact identifiers: ticket ids, config keys, error codes;
+- vectors for meaning and for the other language (Italian question, English note).
+
+The answer is cut to `budget_chars`, so the caller bounds what lands in its context. Each item reports its cosine `similarity` to the question and the answer reports `best_similarity`: items being returned does not mean they answer the question, and the agent should say it does not know when none does (see [eval/abstention](eval/abstention/README.md)).
+
+Recall never fails because of the embedding provider. Without a provider, with the provider down, or while new items wait for their vector, it answers from full-text search and says so in `degraded`. After a provider failure, vector search pauses for 30 seconds so the next recalls answer at once.
+
+## Safety
+
+- Writes containing a secret (API keys, tokens, private keys, passwords, credentials in URLs, also stated in prose) are rejected, not redacted: the error names the field and the kind, never the value.
+- Every write and its audit row commit in one transaction; rejected writes are audited without their content.
+- Logs record which tool ran, its outcome and timing, never content or queries.
+- The HTTP transport binds to loopback by default and supports a bearer token; `/admin/*` always requires it.
+
+See [SECURITY.md](SECURITY.md) for the threat model.
+
+## Requirements
+
+- Python 3.11 or newer, with the standard `sqlite3` module built on SQLite 3.37+ with FTS5 (Debian 12, Ubuntu 22.04 and newer, the python.org builds).
+- For vector recall, an OpenAI-compatible embeddings endpoint. The default is Fireworks `qwen3-embedding-8b` and needs a Fireworks API key; a local Ollama works too. Without one, recall is full-text only.
+
+## Quick start
+
+```bash
+pip install --require-hashes -r requirements.lock   # pinned runtime dependencies
+export FIREWORKS_API_KEY=...                         # optional: enables vector recall
+export LLM_MEMORY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+python -m src.mcp_server.http_server                 # http://127.0.0.1:8767/mcp
+curl http://127.0.0.1:8767/health
+```
+
+The database is created at `./data/memory-v2.db`. On Windows PowerShell use `$env:NAME = "value"` instead of `export`. For stdio clients: `python -m src.mcp_server.server`. Step by step, with the first calls: [QUICKSTART.md](QUICKSTART.md). In Docker: [DOCKER_GUIDE.md](DOCKER_GUIDE.md).
+
+## Connect your clients
+
+The server is one HTTP endpoint; every client points at it with the same token, kept in an environment variable rather than in the config file.
+
+**Claude Code** (`.mcp.json` in a project, or the user-scoped config):
+
+```json
+{
+  "mcpServers": {
+    "llm-memory": {
+      "type": "http",
+      "url": "http://127.0.0.1:8767/mcp",
+      "headers": { "Authorization": "Bearer ${LLM_MEMORY_API_TOKEN}" }
+    }
+  }
+}
+```
+
+or `claude mcp add --transport http llm-memory http://127.0.0.1:8767/mcp --header 'Authorization: Bearer ${LLM_MEMORY_API_TOKEN}'` (single quotes, so the shell does not expand the variable). Check with `claude mcp list` that the variable is resolved.
+
+**Codex** (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.llm-memory]
+url = "http://127.0.0.1:8767/mcp"
+bearer_token_env_var = "LLM_MEMORY_API_TOKEN"
+```
+
+**Other clients**: any MCP client with streamable HTTP and custom headers. Clients that only speak stdio can run `python -m src.mcp_server.server` against the same database file, or use an HTTP-to-stdio bridge.
+
+## Using it as the agent's memory
+
+Tools alone do not make an agent remember: it needs to know when to call them. Put instructions like these in the file your harness always loads (`CLAUDE.md`, `AGENTS.md`, a system prompt), with your project id:
+
+```markdown
+## Memory (llm-memory MCP)
+
+Project id: `my-project`. Rules valid in every project live in `__global__`.
+
+- Before starting a task, and before a choice that may have been made already, call
+  `memory.recall` with the subject in a few words (identifiers verbatim). If no item
+  answers the question, say you do not know; do not treat a returned item as an answer.
+- When a decision is taken, a lesson is learned the hard way, a fact about the project
+  is established or the user states a preference, call `memory.save`: one self-contained
+  sentence, `why` for decisions and lessons, evidence when you have it.
+- Record errors, test results and observations worth keeping for a while with
+  `memory.note` (cheap; they expire unless a memory cites them).
+- When a saved memory is no longer true, save the new one with `supersedes`.
+- Never store secrets: say where they live (e.g. "the key is in the vault entry db.dev").
+- Pass `agent_id` (e.g. `claude-code`, `codex`) so the audit log shows who wrote what.
+```
+
+Create the project once: `memory.projects` with `action: "create"`. To make `llm-memory` the only memory of Claude Code, turn off its built-in auto memory (`"autoMemoryEnabled": false` in settings, or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`) once the instructions above are in place.
+
+## Tools
+
+| Tool | Purpose | Main arguments |
+|---|---|---|
+| `memory.note` | Record an episode | `project_id`, `content`, `event_type`, `context`, `tags`, `metadata`, `ttl_days` |
+| `memory.save` | Save a structured memory | `project_id`, `type`, `statement`, `why`, `how`, `impact`, `evidence`, `confidence`, `supersedes` |
+| `memory.supersede` | Close a memory that is no longer true | `memory_id`, `reason`, `replacement_id` |
+| `memory.recall` | Hybrid search in a project plus `__global__` | `project_id`, `query`, `kinds`, `include_closed`, `limit`, `budget_chars` |
+| `memory.get` | One memory (with sources and validity) or episode | `id` |
+| `memory.list` | Latest episodes of a kind or memories of a type, no query | `project_id`, `kind`, `event_type`, `type`, `since`, `limit` |
+| `memory.projects` | List or create projects | `action`, `project_id`, `display_name`, `description` |
+
+Every tool accepts `agent_id`. Results are JSON; errors come back as `{"ok": false, "error": {"code", "message", "details"}}` with `isError` set, and the message says what to change. Codes: `invalid_argument`, `not_found`, `conflict`, `secret_rejected`, `unknown_tool`.
+
+## Configuration
+
+Environment variables (see [.env.example](.env.example)):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MEMORY_STORE_PATH` | `./data/memory-v2.db` | The database |
+| `MEMORY_SQLITE_PATH` | `./data/memory.db` | A v1 database there is migrated once into the store at first start (read only) |
+| `MEMORY_EPISODE_TTL_DAYS` | `60` | Default lifetime of an episode |
+| `MEMORY_SQLITE_VEC` | `auto` | Use the sqlite-vec index when installed (`on`, `off`) |
+| `MEMORY_EMBEDDING` | `on` | `off` for full-text recall only: nothing is sent to a provider |
+| `MEMORY_EMBEDDING_BASE_URL` | `https://api.fireworks.ai/inference/v1` | OpenAI-compatible endpoint |
+| `MEMORY_EMBEDDING_MODEL` | `fireworks/qwen3-embedding-8b` | Model |
+| `MEMORY_EMBEDDING_DIM` | `1024` | Vector size |
+| `MEMORY_EMBEDDING_API_KEY_ENV` | `FIREWORKS_API_KEY` | Name of the variable holding the key; empty sends no key |
+| `MEMORY_EMBEDDING_SEND_DIMENSIONS` | `true` | Send `dimensions` (turn off for providers that reject it) |
+| `MEMORY_EMBEDDING_QUERY_TIMEOUT_S` | `5` | How long a recall waits for its query vector |
+| `MEMORY_EMBEDDING_QUERY_RETRIES` | `1` | Retries of the query vector on transient errors |
+| `MCP_MEMORY_HOST`, `MCP_MEMORY_PORT` | `127.0.0.1`, `8767` | HTTP bind |
+| `LLM_MEMORY_API_TOKEN` | unset | Bearer token (see below) |
+| `MCP_MEMORY_ALLOWED_HOSTS`, `MCP_MEMORY_ALLOWED_ORIGINS` | loopback | Accepted `Host` and `Origin` headers |
+| `MEMORY_LOG_FORMAT` | `console` | `json` for one JSON object per line on stderr |
+
+The server reads the process environment only; it does not load `.env` files.
+
+### Embedding providers
+
+Changing provider, model, dimension or query instruction is configuration: a new embedding version becomes active and every item is embedded again in the background, while recall keeps answering from text. Memory text is sent to the provider, so choose it accordingly: a local Ollama (`MEMORY_EMBEDDING_BASE_URL=http://localhost:11434/v1`, `MEMORY_EMBEDDING_MODEL=nomic-embed-text`, `MEMORY_EMBEDDING_DIM=768`, `MEMORY_EMBEDDING_API_KEY_ENV=`, `MEMORY_EMBEDDING_SEND_DIMENSIONS=false`) keeps everything on the machine, and `MEMORY_EMBEDDING=off` sends nothing anywhere. Writes containing secrets are rejected before they reach the store or the provider.
+
+## Authentication
+
+With `LLM_MEMORY_API_TOKEN` set to a strong random value:
+
+- `/mcp` (and the legacy `/sse`, `/messages/`) require `Authorization: Bearer <token>`;
+- `/admin/*` requires it too; without a configured token it answers `403`;
+- `/health` stays public but returns diagnostics only to authenticated callers.
+
+Without a token, `/mcp` is open on loopback. The server refuses to start on a non-loopback `MCP_MEMORY_HOST` without a token.
+
+## HTTP endpoints
+
+- `GET /health`: `{"status": "ok", "server": "llm-memory", "api": "v2", ...}`
+- `GET /admin/audit`: audit log, newest first. Filters `entry_id`, `action`, `actor`, `reason`, `since`, `limit`; `after_id=<id>` returns the rows after it oldest first, for gap-free polling.
+- `GET /admin/projects`: projects with counts of active and closed memories and episodes.
+
+Audit actions: `note`, `save` (`outcome`: `created`, `duplicate`, `rejected`), `supersede`, `create_project`, `expire_episodes`. Every write payload carries `project_id`.
+
+## Logs
+
+Everything goes to stderr (stdout is the JSON-RPC stream over stdio). Each tool call logs one `memory.tool` event:
+
+```json
+{"event": "memory.tool", "tool": "memory.recall", "agent": "claude-code", "ok": true, "project_id": "my-project",
+ "duration_ms": 182.4, "items": 5, "mode": "hybrid", "degraded": false, "best_similarity": 0.71, "level": "info"}
+```
+
+Failed calls carry `error_code`. Provider failures and indexing problems are logged as warnings.
+
+## Operations
+
+- **Backup**: the store is one SQLite file in WAL mode. Copy it while the server runs with `sqlite3 data/memory-v2.db ".backup backup.db"`, or stop the server and copy `memory-v2.db` (and any `-wal` file).
+- **Upgrades**: the schema is versioned (`PRAGMA user_version`) and migrated at startup. A database written by a newer version is refused rather than misread.
+- **Migration from v1**: a v1 database at `MEMORY_SQLITE_PATH` is migrated once, keeping ids and audit ids; the v1 file is only read. By hand: `python -m src.store_v2.migrate_v1 --from data/memory.db --to data/memory-v2.db [--dry-run]`.
 
 ## Architecture
 
 ```text
-MCP tools (src/mcp_server/tools_v2.py)
+MCP tools (src/mcp_server/tools_v2.py)       validation of arguments, one log event per call
    |
    v
-MemoryServiceV2 (src/store_v2/service.py)   validation, secret rejection, audit payloads
+MemoryServiceV2 (src/store_v2/service.py)    validation, secret rejection, audit payloads
    |
-   +--> HybridRetriever (retrieval.py)       BM25 + vectors, RRF, budget
+   +--> HybridRetriever (retrieval.py)       BM25 + vectors, RRF, budget, pause after failures
    +--> EmbeddingIndexer (indexer.py)        background embedding queue
    +--> OpenAICompatibleEmbeddings (embeddings.py)
    |
@@ -39,86 +203,7 @@ MemoryServiceV2 (src/store_v2/service.py)   validation, secret rejection, audit 
 MemoryStore (store.py, schema.py)            SQLite, FTS5, optional sqlite-vec
 ```
 
-The modules under `src/service/`, `src/storage/`, `src/vectordb/`, `src/embedding/` and `src/interop/` are the v1 runtime. The servers no longer use them; they are kept only for the one-shot migration and will be removed.
-
-## Quick Start
-
-Requires Python 3.11 or newer.
-
-```bash
-pip install -e ".[dev]"
-cp .env.example .env
-pytest -q
-```
-
-On Windows `cmd`, use `copy .env.example .env`.
-
-Run as MCP stdio:
-
-```bash
-python -m src.mcp_server.server
-```
-
-Run the local HTTP transport:
-
-```bash
-python -m src.mcp_server.http_server
-curl http://127.0.0.1:8767/health
-```
-
-`scripts/serve.py` is a cross-platform launcher (`--transport stdio`, `--port 9000`). Stop the server with Ctrl+C.
-
-Container usage is described in [DOCKER_GUIDE.md](DOCKER_GUIDE.md). QUICKSTART.md still describes the v1 tools and will be rewritten.
-
-## Configuration
-
-Configuration is read from environment variables:
-
-- `MEMORY_STORE_PATH=./data/memory-v2.db`
-- `MEMORY_SQLITE_PATH=./data/memory.db`: a v1 database found there is migrated once into `MEMORY_STORE_PATH` at first start (ids and audit ids are kept; the v1 file is only read). The migration can also be run by hand: `python -m src.store_v2.migrate_v1 --from data/memory.db --to data/memory-v2.db [--dry-run]`
-- `MEMORY_EMBEDDING=on` (`off` for text-only recall)
-- `MEMORY_EMBEDDING_BASE_URL=https://api.fireworks.ai/inference/v1`, `MEMORY_EMBEDDING_MODEL=fireworks/qwen3-embedding-8b`, `MEMORY_EMBEDDING_DIM=1024`, `MEMORY_EMBEDDING_API_KEY_ENV=FIREWORKS_API_KEY` (the name of the variable holding the key, not the key), `MEMORY_EMBEDDING_SEND_DIMENSIONS=true`. A local Ollama works too: `MEMORY_EMBEDDING_BASE_URL=http://localhost:11434/v1`, `MEMORY_EMBEDDING_MODEL=nomic-embed-text`, `MEMORY_EMBEDDING_DIM=768`, `MEMORY_EMBEDDING_API_KEY_ENV=`
-- `MEMORY_EPISODE_TTL_DAYS=60`
-- `MEMORY_SQLITE_VEC=auto` (`pip install -e ".[vec]"` for the vector index; without it vectors are scanned)
-- `MCP_MEMORY_HOST=127.0.0.1` and `MCP_MEMORY_PORT=8767`
-- `LLM_MEMORY_API_TOKEN` unset (see [Authentication](#authentication))
-
-## Usage
-
-### MCP Tools
-
-- `memory.note`: record what happened (error, test run, observation), with optional structured `metadata`. Cheap; expires after 60 days unless cited, or never with `ttl_days: 0` (for records a tool must keep, such as a ledger).
-- `memory.save`: save a decision, lesson, fact, constraint or preference. `why` is required for decisions and lessons; `evidence` cites episodes, memories or external references; `supersedes` replaces an older memory.
-- `memory.supersede`: close a memory that is no longer true, with a reason.
-- `memory.recall`: hybrid search in a project plus the global project, within `budget_chars`; `include_closed` for history.
-- `memory.get`: one memory (with sources and validity) or episode by id.
-- `memory.list`: the latest notes of a kind (`event_type`) or the memories of a type, newest first, without a query.
-- `memory.projects`: list projects, or create one. Writes to unknown projects are rejected.
-
-Errors come back as `{"ok": false, "error": {"code", "message", "details"}}` with `isError` set. Codes: `invalid_argument`, `not_found`, `conflict`, `secret_rejected`, `unknown_tool`.
-
-### HTTP Endpoints
-
-`/health` is public; `/admin/*` requires the bearer token and is disabled when `LLM_MEMORY_API_TOKEN` is not set:
-
-- `GET /health`
-- `GET /admin/audit` (filters: `entry_id`, `action`, `actor`, `reason`, `since`; `after_id=<id>` returns rows with a greater id oldest first, for gap-free polling)
-- `GET /admin/projects` (with counts of active and closed memories and episodes)
-
-Audit actions: `note`, `save` (`outcome`: `created`, `duplicate`, `rejected`), `supersede`, `create_project`, `expire_episodes`. Every write payload carries `project_id` at the top level.
-
-## Authentication
-
-Set `LLM_MEMORY_API_TOKEN` to a strong random value (for example `python -c "import secrets; print(secrets.token_urlsafe(32))"`) to enable bearer token authentication on the HTTP transport:
-
-- `/mcp`, `/sse` and `/messages/` require `Authorization: Bearer <token>` when the token is set, and stay open on loopback when it is not.
-- `/admin/*` always requires the token and answers `403` when no token is configured.
-- `/health` stays public, but only returns diagnostics to authenticated callers when a token is set.
-- The server refuses to start when `MCP_MEMORY_HOST` is not a loopback address and no token is configured.
-
-## Security
-
-Memory text is sent to the configured embedding provider: choose it accordingly, or use a local one, or turn embeddings off. Writes containing secrets are rejected before they reach the store or the provider. The provider key is read from the environment at request time and never logged. The HTTP transport binds to loopback by default. See [SECURITY.md](SECURITY.md) for the threat model and how to report vulnerabilities.
+Transports: streamable HTTP (`src/mcp_server/http_server.py`) and stdio (`src/mcp_server/server.py`). The modules under `src/service/`, `src/storage/`, `src/vectordb/`, `src/embedding/` and `src/interop/` are the v1 runtime, kept only for the migration and the `llm-memory-fast-distill` CLI; the servers do not use them.
 
 ## Development
 
@@ -126,16 +211,16 @@ Memory text is sent to the configured embedding provider: choose it accordingly,
 pip install -e ".[dev]"
 ruff check src tests
 pytest -q
-pytest --cov=src --cov-report=term-missing --cov-report=xml -q
+pytest --cov=src --cov-report=term-missing -q   # coverage gate: 82%
 ```
 
-Coverage is enforced at 82% through `pyproject.toml`. See [CONTRIBUTING.md](CONTRIBUTING.md), [docs/QUALITY_GATE.md](docs/QUALITY_GATE.md), and [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
+CI also runs the suite on Debian 12 (SQLite 3.40). `requirements.lock` pins the runtime dependencies with hashes; regenerate it when `pyproject.toml` changes. See [CONTRIBUTING.md](CONTRIBUTING.md) and [docs/QUALITY_GATE.md](docs/QUALITY_GATE.md).
 
-## Project Status
+## Project status
 
-Active development. The core runtime is functional and covered by automated tests. The current direction is hardening the local operational model rather than expanding into a cloud-first memory service. See [CHANGELOG.md](CHANGELOG.md).
+Active development, used daily. The direction is reliability of the local operational model, not a hosted service. Planned: caller identity derived from per-client tokens instead of the `agent_id` argument. See [CHANGELOG.md](CHANGELOG.md).
 
-Built with AI-assisted workflows; architecture, tradeoffs, integration, review, and validation were directed by the author.
+Built with AI-assisted workflows; architecture, tradeoffs, integration, review and validation were directed by the author.
 
 ## License
 

@@ -81,3 +81,4 @@ Thumbs.db
 
 # Lock files
 *.lock
+!requirements.lock
