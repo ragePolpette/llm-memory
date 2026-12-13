@@ -16,10 +16,10 @@ For development (tests, lint) use `pip install -e ".[dev]"` instead.
 
 ```bash
 export LLM_MEMORY_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"   # optional: only for /admin/*
-export FIREWORKS_API_KEY=...        # optional: vector recall with Fireworks qwen3-embedding-8b
+export FIREWORKS_API_KEY=...        # optional: Fireworks vector recall (also needs the local redactor)
 ```
 
-MCP clients need no token on loopback. `LLM_MEMORY_ADMIN_TOKEN` is only for the `/admin/*` endpoints (step "Inspect"); set `LLM_MEMORY_API_TOKEN` as well only if you want `/mcp` itself to require a bearer token (mandatory for a non-loopback bind), and then every client needs it. Without `FIREWORKS_API_KEY`, recall works on full-text search and reports `degraded`; set `MEMORY_EMBEDDING=off` to never contact a provider, or point `MEMORY_EMBEDDING_*` at a local Ollama (see [.env.example](.env.example)). The server reads only the process environment; `.env` files are not loaded.
+MCP clients need no token on loopback. `LLM_MEMORY_ADMIN_TOKEN` is only for the `/admin/*` endpoints (step "Inspect"); set `LLM_MEMORY_API_TOKEN` as well only if you want `/mcp` itself to require a bearer token (mandatory for a non-loopback bind), and then every client needs it. Vector recall requires the [local Anon Core wheel](README.md#embedding-providers) as well as a working provider. Without them, recall uses full-text search; set `MEMORY_EMBEDDING=off` to skip all embedding HTTP requests. The server reads only the process environment; `.env` files are not loaded.
 
 ## 3. Run
 

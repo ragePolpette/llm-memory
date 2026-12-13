@@ -41,13 +41,13 @@ See [SECURITY.md](SECURITY.md) for the threat model.
 ## Requirements
 
 - Python 3.11 or newer, with the standard `sqlite3` module built on SQLite 3.37+ with FTS5 (Debian 12, Ubuntu 22.04 and newer, the python.org builds).
-- For vector recall, an OpenAI-compatible embeddings endpoint. The default is Fireworks `qwen3-embedding-8b` and needs a Fireworks API key; a local Ollama works too. Without one, recall is full-text only.
+- For vector recall, the locally installed Anon Core wheel and an OpenAI-compatible embeddings endpoint. The default is Fireworks `qwen3-embedding-8b` and needs a Fireworks API key; a local Ollama works too. Without one, recall is full-text only.
 
 ## Quick start
 
 ```bash
 pip install --require-hashes -r requirements.lock   # pinned runtime dependencies
-export FIREWORKS_API_KEY=...                         # optional: enables vector recall
+export FIREWORKS_API_KEY=...                         # optional: vector recall (also needs the local redactor)
 export LLM_MEMORY_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"   # optional: /admin/*
 python -m src.mcp_server.http_server                 # http://127.0.0.1:8767/mcp
 curl http://127.0.0.1:8767/health
@@ -164,7 +164,9 @@ The server reads the process environment only; it does not load `.env` files.
 
 ### Embedding providers
 
-Changing provider, model, dimension or query instruction is configuration: a new embedding version becomes active and every item is embedded again in the background, while recall keeps answering from text. Memory text is sent to the provider, so choose it accordingly: a local Ollama (`MEMORY_EMBEDDING_BASE_URL=http://localhost:11434/v1`, `MEMORY_EMBEDDING_MODEL=nomic-embed-text`, `MEMORY_EMBEDDING_DIM=768`, `MEMORY_EMBEDDING_API_KEY_ENV=`, `MEMORY_EMBEDDING_SEND_DIMENSIONS=false`) keeps everything on the machine, and `MEMORY_EMBEDDING=off` sends nothing anywhere. Writes containing secrets are rejected before they reach the store or the provider.
+Before any embedding HTTP request, llm-memory uses Anon Core locally on both document text and recall queries, including background reindexing. Install the trusted, platform-compatible `persona-anon-core` wheel into the **same Python environment** as llm-memory (`python -m pip install --no-deps /path/to/the-wheel.whl`, using its actual filename). The wheel is supplied separately and is not included in this repository or the standard image. Without it, or if it fails, llm-memory sends no text for that request and uses full-text recall. The local database and the existing write-time credential checks are unchanged.
+
+A change to the model, query instruction or redaction version queues new vectors without reusing the old version. Use `MEMORY_EMBEDDING=off` for full-text search without any embedding HTTP requests. Detection is rule-based and can miss sensitive text. For confidential data, keep embeddings off or configure a provider you control (see the Ollama example in [.env.example](.env.example); redaction still runs for loopback endpoints).
 
 ## Authentication
 

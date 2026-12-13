@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import ModuleType
 
 import pytest
 
+from src.mcp_server import tools_v2
+from src.store_v2.embedding_privacy import WITHHELD
 from src.store_v2.embeddings import EmbeddingError, EmbeddingSettings, OpenAICompatibleEmbeddings
 from src.store_v2.indexer import EmbeddingIndexer
 from src.store_v2.retrieval import HybridRetriever
+from src.store_v2.runtime import RuntimeSettings, build_runtime
 from src.store_v2.schema import GLOBAL_PROJECT
 from src.store_v2.store import AuditRecord, Episode, Memory, MemoryStore
 
@@ -67,7 +72,20 @@ class FakeServer:
 
 
 @pytest.fixture
-def server():
+def local_engine(monkeypatch):
+    # The public test suite doesn't install the private package. Use its narrow API
+    # contract; a separate opt-in test exercises the compiled wheel when installed.
+    pkg = ModuleType("anon_core")
+    engine = ModuleType("anon_core.engine")
+    engine.anonymize_text = lambda text, mapping: (text, None)
+    engine.verify = lambda texts, mapping: []
+    monkeypatch.setitem(sys.modules, "anon_core", pkg)
+    monkeypatch.setitem(sys.modules, "anon_core.engine", engine)
+    return engine
+
+
+@pytest.fixture
+def server(local_engine):
     srv = FakeServer()
     yield srv
     srv.close()
@@ -145,7 +163,7 @@ def test_adapter_rejects_wrong_dimension(server):
         _client(server).embed_query("x")
 
 
-def test_adapter_unreachable_provider():
+def test_adapter_unreachable_provider(local_engine):
     settings = EmbeddingSettings(base_url="http://127.0.0.1:9/v1", dim=4, max_retries=1, timeout_s=1)
     with pytest.raises(EmbeddingError):
         OpenAICompatibleEmbeddings(settings, _sleep=lambda _s: None).embed_query("x")
@@ -176,6 +194,95 @@ def test_empty_key_env_sends_no_key_even_if_fireworks_key_is_set(server, monkeyp
                                            "MEMORY_EMBEDDING_API_KEY_ENV": ""})
     OpenAICompatibleEmbeddings(settings, _sleep=lambda _s: None).embed_query("x")
     assert server.requests[0]["auth"] is None
+
+
+def test_missing_redactor_never_calls_provider(server, monkeypatch):
+    monkeypatch.setitem(sys.modules, "anon_core.engine", None)
+    client = _client(server)
+    with pytest.raises(EmbeddingError, match="redactor unavailable"):
+        client.embed_documents(["private document", " "])
+    with pytest.raises(EmbeddingError, match="redactor unavailable"):
+        client.embed_query("private query")
+    assert server.requests == []
+
+
+def test_redaction_failure_does_not_send_or_echo_a_partial_batch(server, local_engine):
+    sensitive = "synthetic input that must not appear in an error"
+
+    def redact(text, mapping):
+        if text == sensitive:
+            raise RuntimeError(text)
+        return ("anonymized", None)
+
+    local_engine.anonymize_text = redact
+    with pytest.raises(EmbeddingError, match="redaction failed") as info:
+        _client(server).embed_documents(["first", sensitive])
+    assert sensitive not in str(info.value)
+    assert server.requests == []
+
+
+def test_secrets_and_verification_findings_are_withheld(server, local_engine):
+    local_engine.verify = lambda texts, mapping: ["uncertain residual text"]
+    _client(server).embed_documents([
+        "-----BEGIN PRIVATE KEY-----\nfake-body-for-unit-test\n-----END PRIVATE KEY-----",
+        "synthetic PII not removed",
+    ])
+    assert server.requests[0]["body"]["input"] == [WITHHELD, WITHHELD]
+
+
+def test_document_and_query_redaction_before_truncation_and_retry(server, local_engine):
+    email = "utente@example.test"
+    placeholder = "[[EMAIL_1]]"
+
+    def redact(text, mapping):
+        if email not in text:
+            return text, None
+        label = mapping.placeholder_for("EMAIL", email)
+        assert mapping.lookup("EMAIL", 1).value == email
+        return text.replace(email, label), None
+
+    local_engine.anonymize_text = redact
+    client = _client(server, max_chars=21, query_prefix="Q: ")
+    assert client.version_config()["redaction_policy"]
+    server.script = [429]
+    client.embed_documents(["x" * 10 + email, email])
+    client.embed_query(email)
+    assert [r["body"]["input"] for r in server.requests] == [
+        ["x" * 10 + placeholder, placeholder],
+        ["x" * 10 + placeholder, placeholder],
+        ["Q: " + placeholder],
+    ]
+
+
+def test_runtime_note_and_recall_use_compiled_anon_core(tmp_path):
+    pytest.importorskip("anon_core.engine")
+    server = FakeServer()
+    runtime = None
+    try:
+        runtime = build_runtime(RuntimeSettings(
+            store_path=tmp_path / "memory.db", use_sqlite_vec=False,
+            embedding=EmbeddingSettings(base_url=server.url, dim=4, api_key_env=""),
+        ))
+        runtime.store.ensure_project(PROJECT)
+        email = "mario.rossi@example.test"
+        note = f"Guida del progetto: contatto tecnico {email}"
+        saved = tools_v2.call(runtime.service, "memory.note", {"project_id": PROJECT, "content": note})
+        assert not saved.isError and server.requests == []
+        assert runtime.indexer.run_once().embedded == 1
+        query = {"project_id": PROJECT, "query": f"Guida per {email}"}
+        recalled = tools_v2.call(runtime.service, "memory.recall", query)
+        assert not recalled.isError
+        assert [len(r["body"]["input"]) for r in server.requests] == [1, 1]
+        for request in server.requests:
+            sent = request["body"]["input"][0]
+            assert email not in sent and "Guida" in sent and "EMAIL" in sent
+        # The provider is protected; existing local recall/storage semantics are intact.
+        get = tools_v2.call(runtime.service, "memory.get", {"id": saved.structuredContent["id"]})
+        assert note == get.structuredContent["item"]["content"]
+    finally:
+        if runtime is not None:
+            runtime.close()
+        server.close()
 
 
 # -- a deterministic "semantic" client: words map to concepts ---------------------

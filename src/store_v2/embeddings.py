@@ -9,7 +9,7 @@ The key is read from the environment at request time and never logged; when it i
 absent no Authorization header is sent, so a proxy that injects credentials (or a
 local server without auth) works as is. Texts are never logged either.
 
-Uses only the standard library: no HTTP client dependency for one POST.
+Only locally redacted text can reach the HTTP request. The transport uses the standard library.
 """
 
 from __future__ import annotations
@@ -23,6 +23,13 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable, Optional, Protocol, Sequence
+
+from .embedding_privacy import (
+    POLICY_VERSION,
+    EmbeddingPrivacyError,
+    engine_version,
+    redact_for_embedding,
+)
 
 DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1"
 DEFAULT_MODEL = "fireworks/qwen3-embedding-8b"
@@ -124,7 +131,12 @@ class OpenAICompatibleEmbeddings:
         return self.settings.dim
 
     def version_config(self) -> dict:
-        return {"query_prefix": self.settings.query_prefix, "max_chars": self.settings.max_chars}
+        return {
+            "query_prefix": self.settings.query_prefix,
+            "max_chars": self.settings.max_chars,
+            "redaction_policy": POLICY_VERSION,
+            "redaction_engine": engine_version(),
+        }
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         out: list[list[float]] = []
@@ -144,7 +156,15 @@ class OpenAICompatibleEmbeddings:
                  max_delay_s: float) -> list[list[float]]:
         if not texts:
             return []
-        texts = [(t or " ")[: self.settings.max_chars] for t in texts]
+        # Run detection before truncation, so a secret crossing the outbound size
+        # limit cannot be cut into a fragment that the detectors no longer recognise.
+        try:
+            texts = [
+                redact_for_embedding(t or " ")[: self.settings.max_chars]
+                for t in texts
+            ]
+        except EmbeddingPrivacyError as exc:
+            raise EmbeddingError(str(exc)) from None
         body = {"model": self.settings.model, "input": texts, "encoding_format": "float"}
         if self.settings.send_dimensions:
             body["dimensions"] = self.settings.dim
@@ -169,8 +189,8 @@ class OpenAICompatibleEmbeddings:
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 retryable, retry_after = True, None
                 detail = type(exc).__name__
-            except (ValueError, KeyError, TypeError) as exc:
-                raise EmbeddingError(f"invalid response from {self.provider}: {exc}") from None
+            except (ValueError, KeyError, TypeError):
+                raise EmbeddingError(f"invalid embedding response from {self.provider}") from None
             attempt += 1
             if not retryable or attempt > max_retries:
                 raise EmbeddingError(f"{self.provider} embeddings failed: {detail}")
@@ -189,7 +209,7 @@ class OpenAICompatibleEmbeddings:
         for row in rows:
             vector = [float(v) for v in row["embedding"]]
             if len(vector) != self.settings.dim:
-                raise ValueError(f"expected dimension {self.settings.dim}, got {len(vector)}")
+                raise EmbeddingError(f"expected dimension {self.settings.dim}, got {len(vector)}")
             if not all(math.isfinite(v) for v in vector):
                 raise ValueError("vector contains non-finite values")
             vectors.append(vector)

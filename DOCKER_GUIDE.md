@@ -9,7 +9,6 @@ The container binds to `0.0.0.0` internally, so the server requires `LLM_MEMORY_
 ```bash
 export LLM_MEMORY_API_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
 export LLM_MEMORY_ADMIN_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"   # optional, see below
-export FIREWORKS_API_KEY=...          # optional: vector recall
 docker compose up -d --build
 docker compose logs -f llm-memory
 ```
@@ -22,7 +21,9 @@ The port is published on the host loopback interface only:
 
 `LLM_MEMORY_ADMIN_TOKEN` is optional: the Compose file does not forward it, so to use it add `- LLM_MEMORY_ADMIN_TOKEN=${LLM_MEMORY_ADMIN_TOKEN:-}` to the service environment. With it, `/admin/*` can be used with a separate secret from the one the MCP clients carry.
 
-Without `FIREWORKS_API_KEY` recall is full-text only. `MEMORY_EMBEDDING=off` makes sure no memory text is sent anywhere. To use another provider, add the `MEMORY_EMBEDDING_*` variables of [.env.example](.env.example) to the service environment.
+The standard image uses full-text recall because it does not bundle the Anon Core wheel. Set `MEMORY_EMBEDDING=off` to skip embedding attempts entirely.
+
+For vector recall, use a **private derived image**. Build the standard image, then install a trusted wheel matching the container's CPython 3.11, Linux and CPU architecture in a build step as root (for example, bind-mount the directory containing the wheel for that step; run `python -m pip install --no-deps /wheels/<actual-wheel-name>.whl`). Switch back to `USER app` and point Compose at the derived image with a local override. Keep the image and binary private, and supply `FIREWORKS_API_KEY` only at runtime. To use a different provider, pass the relevant `MEMORY_EMBEDDING_*` variables from [.env.example](.env.example).
 
 ## Persistence
 
