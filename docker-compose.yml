@@ -14,7 +14,7 @@ services:
       - MCP_MEMORY_SSE_ENABLED=false
       # The container binds 0.0.0.0, so the server refuses to start without a token.
       - LLM_MEMORY_API_TOKEN=${LLM_MEMORY_API_TOKEN:?set LLM_MEMORY_API_TOKEN to a strong random token}
-      # The standard image doesn't include the redactor wheel (see DOCKER_GUIDE.md).
+      # The standard image sends unmasked input (see DOCKER_GUIDE.md for masking).
       # Set MEMORY_EMBEDDING=off for full-text only.
       - FIREWORKS_API_KEY=${FIREWORKS_API_KEY:-}
       - MEMORY_EMBEDDING=${MEMORY_EMBEDDING:-on}

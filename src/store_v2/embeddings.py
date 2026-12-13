@@ -9,7 +9,8 @@ The key is read from the environment at request time and never logged; when it i
 absent no Authorization header is sent, so a proxy that injects credentials (or a
 local server without auth) works as is. Texts are never logged either.
 
-Only locally redacted text can reach the HTTP request. The transport uses the standard library.
+Anon Core redacts the input locally when installed. Without it, inputs use the legacy path.
+The transport uses the standard library.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from .embedding_privacy import (
     POLICY_VERSION,
     EmbeddingPrivacyError,
     engine_version,
-    redact_for_embedding,
+    load_redactor,
 )
 
 DEFAULT_BASE_URL = "https://api.fireworks.ai/inference/v1"
@@ -117,6 +118,13 @@ class EmbeddingSettings:
 class OpenAICompatibleEmbeddings:
     settings: EmbeddingSettings = field(default_factory=EmbeddingSettings)
     _sleep: Callable[[float], None] = field(default=time.sleep, repr=False)
+    _redact: Callable[[str], str] | None = field(init=False, repr=False)
+    _redaction_version: str | None = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        # Keep the outbound policy fixed for the lifetime of a vector index.
+        self._redact = load_redactor()
+        self._redaction_version = engine_version() if self._redact is not None else None
 
     @property
     def provider(self) -> str:
@@ -131,12 +139,10 @@ class OpenAICompatibleEmbeddings:
         return self.settings.dim
 
     def version_config(self) -> dict:
-        return {
-            "query_prefix": self.settings.query_prefix,
-            "max_chars": self.settings.max_chars,
-            "redaction_policy": POLICY_VERSION,
-            "redaction_engine": engine_version(),
-        }
+        config = {"query_prefix": self.settings.query_prefix, "max_chars": self.settings.max_chars}
+        if self._redaction_version is not None:
+            config.update(redaction_policy=POLICY_VERSION, redaction_engine=self._redaction_version)
+        return config
 
     def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
         out: list[list[float]] = []
@@ -158,13 +164,12 @@ class OpenAICompatibleEmbeddings:
             return []
         # Run detection before truncation, so a secret crossing the outbound size
         # limit cannot be cut into a fragment that the detectors no longer recognise.
-        try:
-            texts = [
-                redact_for_embedding(t or " ")[: self.settings.max_chars]
-                for t in texts
-            ]
-        except EmbeddingPrivacyError as exc:
-            raise EmbeddingError(str(exc)) from None
+        if self._redact is not None:
+            try:
+                texts = [self._redact(t or " ") for t in texts]
+            except EmbeddingPrivacyError as exc:
+                raise EmbeddingError(str(exc)) from None
+        texts = [(t or " ")[: self.settings.max_chars] for t in texts]
         body = {"model": self.settings.model, "input": texts, "encoding_format": "float"}
         if self.settings.send_dimensions:
             body["dimensions"] = self.settings.dim

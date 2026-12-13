@@ -23,7 +23,7 @@ What the code does to reduce risk:
 
 ## Data sent to third parties
 
-Before calling the configured v2 embedding provider (Fireworks by default), the service masks detected sensitive text in memory documents and queries using a locally installed Anon Core wheel. It withholds inputs containing detected credentials or unresolved findings. No original-to-placeholder mapping is stored, and a missing/broken redactor stops the request instead of sending its input. The original memory remains in local SQLite; data already sent by an older version cannot be recalled.
+Before calling the configured v2 embedding provider (Fireworks by default), the service masks detected sensitive text in memory documents and queries using a locally installed Anon Core wheel. It withholds inputs containing detected credentials or unresolved findings. No original-to-placeholder mapping is stored. If the optional wheel is absent, the server sends unmasked inputs as in previous versions; if the wheel is installed but broken, the request stops without sending them. The original memory remains in local SQLite; data already sent by an older version cannot be recalled.
 
 Rule-based detection is not a guarantee of anonymity: unrecognised data and identifying context may still leave the machine. Use `MEMORY_EMBEDDING=off` for full-text recall with no embedding network traffic. The v1-only `MEMORY_ALLOW_OUTBOUND_NETWORK` setting does not control the v2 server.
 

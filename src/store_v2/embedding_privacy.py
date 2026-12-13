@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from importlib.metadata import PackageNotFoundError, version
 from typing import ClassVar
@@ -60,30 +61,40 @@ class _EphemeralMapping:
         return next((entry for entry in self.entries if entry.placeholder == placeholder), None)
 
 
-def redact_for_embedding(text: str) -> str:
-    """Redact deterministically without any network calls, vault, or raw fallback."""
+def _unavailable(_: str) -> str:
+    raise EmbeddingPrivacyError("installed local embedding redactor unavailable; nothing sent")
+
+
+def load_redactor() -> Callable[[str], str] | None:
+    """Return no redactor only when Anon Core is genuinely absent."""
     try:
         from anon_core.engine import anonymize_text, verify
+    except ModuleNotFoundError as exc:
+        if exc.name == "anon_core" and engine_version() == "not-installed":
+            return None
+        return _unavailable
     except Exception:
-        raise EmbeddingPrivacyError(
-            "local embedding redactor unavailable; install the approved persona-anon-core wheel"
-        ) from None
+        return _unavailable
 
-    try:
-        if not text.strip():
-            return " "
-        # Legacy imports and recall queries bypass the normal v2 write-time secret veto.
-        # Withhold the entire input if it contains a credential: masking only a match
-        # (e.g. the header of a PEM block) could leave part of the credential visible.
-        if scan_text(text):
-            return WITHHELD
-        mapping = _EphemeralMapping()
-        masked, _ = anonymize_text(text, mapping)
-        if not isinstance(masked, str) or not masked.strip():
-            return WITHHELD
-        if verify({"text": masked}, mapping) or scan_text(masked):
-            return WITHHELD
-        return masked
-    except Exception:
-        # Third-party errors may include source text. Don't propagate their detail.
-        raise EmbeddingPrivacyError("local embedding redaction failed; nothing sent") from None
+    def redact(text: str) -> str:
+        """Redact deterministically without any network calls, vault, or raw fallback."""
+        try:
+            if not text.strip():
+                return " "
+            # Legacy imports and recall queries bypass the normal v2 write-time secret veto.
+            # Withhold the entire input if it contains a credential: masking only a match
+            # (e.g. the header of a PEM block) could leave part of the credential visible.
+            if scan_text(text):
+                return WITHHELD
+            mapping = _EphemeralMapping()
+            masked, _ = anonymize_text(text, mapping)
+            if not isinstance(masked, str) or not masked.strip():
+                return WITHHELD
+            if verify({"text": masked}, mapping) or scan_text(masked):
+                return WITHHELD
+            return masked
+        except Exception:
+            # Third-party errors may include source text. Don't propagate their detail.
+            raise EmbeddingPrivacyError("local embedding redaction failed; nothing sent") from None
+
+    return redact

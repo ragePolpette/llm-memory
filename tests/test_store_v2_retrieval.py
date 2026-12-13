@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import json
 import sys
 import threading
@@ -196,7 +197,25 @@ def test_empty_key_env_sends_no_key_even_if_fireworks_key_is_set(server, monkeyp
     assert server.requests[0]["auth"] is None
 
 
-def test_missing_redactor_never_calls_provider(server, monkeypatch):
+def test_missing_redactor_preserves_legacy_requests_and_vector_identity(server, monkeypatch):
+    original_import = builtins.__import__
+
+    def without_anon_core(name, *args, **kwargs):
+        if name == "anon_core.engine":
+            raise ModuleNotFoundError("No module named 'anon_core'", name="anon_core")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_anon_core)
+    monkeypatch.setattr("src.store_v2.embedding_privacy.engine_version", lambda: "not-installed")
+    email = "utente@example.test"
+    client = _client(server, query_prefix="Q: ", max_chars=64)
+    assert client.version_config() == {"query_prefix": "Q: ", "max_chars": 64}
+    assert client.embed_documents([email, ""]) == [[1.0] * 4, [2.0] * 4]
+    assert client.embed_query(email) == [1.0] * 4
+    assert [r["body"]["input"] for r in server.requests] == [[email, " "], ["Q: " + email]]
+
+
+def test_installed_but_broken_redactor_never_calls_provider(server, monkeypatch):
     monkeypatch.setitem(sys.modules, "anon_core.engine", None)
     client = _client(server)
     with pytest.raises(EmbeddingError, match="redactor unavailable"):
