@@ -198,6 +198,23 @@ def _rebuild_contentless_fts(conn: sqlite3.Connection) -> None:
 
 
 MIGRATIONS.append((2, _rebuild_contentless_fts))
+MIGRATIONS.append((3, """
+    ALTER TABLE memories ADD COLUMN paths_json TEXT NOT NULL DEFAULT '[]';
+    CREATE INDEX ix_memories_scoped_paths ON memories(project_id, updated_at DESC, id)
+        WHERE valid_to IS NULL AND paths_json <> '[]';
+
+    CREATE TABLE worktree_claims (
+        project_id TEXT NOT NULL REFERENCES projects(project_id),
+        worktree   TEXT NOT NULL,
+        agent_id   TEXT NOT NULL,
+        claimed_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        PRIMARY KEY (project_id, worktree)
+    );
+    CREATE INDEX ix_worktree_claims_expiry ON worktree_claims(expires_at);
+"""))
+
 
 LATEST_VERSION = MIGRATIONS[-1][0]
 
@@ -215,6 +232,10 @@ def apply_migrations(conn: sqlite3.Connection) -> int:
             continue
         conn.execute("BEGIN IMMEDIATE")
         try:
+            # Another process may have migrated while this connection waited for the lock.
+            if conn.execute("PRAGMA user_version").fetchone()[0] >= version:
+                conn.execute("COMMIT")
+                continue
             if callable(sql):
                 sql(conn)
             else:

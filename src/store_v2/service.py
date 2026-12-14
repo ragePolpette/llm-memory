@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
+from .path_matching import normalize_path, paths_arg
 from .retrieval import HybridRetriever
 from .schema import GLOBAL_PROJECT
 from .secrets import scan_fields
@@ -184,7 +185,7 @@ class MemoryServiceV2:
     def save(self, caller: Caller, *, project_id: str, type: str, statement: str, why: str = "", how: str = "",
              impact: Optional[str] = None, impact_note: str = "", evidence: Optional[list] = None,
              tags: Optional[list] = None, confidence: Optional[float] = None,
-             supersedes: Optional[str] = None) -> dict:
+             supersedes: Optional[str] = None, paths: Optional[list] = None) -> dict:
         project_id = self._project(project_id)
         if type not in MEMORY_TYPES:
             raise ServiceError("invalid_argument", f"type must be one of {', '.join(MEMORY_TYPES)}")
@@ -195,6 +196,10 @@ class MemoryServiceV2:
         if impact is not None and impact not in IMPACTS:
             raise ServiceError("invalid_argument", "impact must be low, medium or high")
         tags = _tags(tags)
+        try:
+            paths = paths_arg([] if paths is None else paths, pattern=True)
+        except ValueError as exc:
+            raise ServiceError("invalid_argument", str(exc)) from None
         if confidence is None:
             confidence = 0.5
         if not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
@@ -209,11 +214,11 @@ class MemoryServiceV2:
             raise ServiceError("invalid_argument", "a distilled memory must cite the episodes or memories it comes from")
         self._reject_secrets("save", project_id, caller, [
             ("statement", statement), ("why", why), ("how", how), ("impact_note", impact_note), ("tags", tags),
-            ("evidence", [ref for kind, ref in sources if kind == "external"]),
+            ("evidence", [ref for kind, ref in sources if kind == "external"]), ("paths", paths),
         ])
         memory = Memory(project_id=project_id, type=type, statement=statement, actor=caller.actor, source=caller.source,
                         why=why, how=how, impact=impact, impact_note=impact_note, tags=tags,
-                        confidence=float(confidence))
+                        confidence=float(confidence), paths=paths)
         try:
             memory_id, created = self.store.add_memory(memory, sources=sources, supersedes=supersedes, audit=AuditRecord(
                 action="save", actor=caller.actor,
@@ -281,7 +286,8 @@ class MemoryServiceV2:
             if item.kind == "memory":
                 entry.update({"type": item.item["type"], "impact": item.item["impact"],
                               "confidence": item.item["confidence"], "created_at": item.item["created_at"],
-                              "valid_to": item.item["valid_to"], "superseded_by": item.item["superseded_by"]})
+                              "valid_to": item.item["valid_to"], "superseded_by": item.item["superseded_by"],
+                              "paths": item.item["paths"]})
             else:
                 entry.update({"event_type": item.item["event_type"], "created_at": item.item["created_at"]})
             items.append(entry)
@@ -324,6 +330,62 @@ class MemoryServiceV2:
         else:
             raise ServiceError("invalid_argument", "kind must be episode or memory")
         return {"items": items, "count": len(items)}
+
+    def for_files(self, caller: Caller, *, project_id: str, paths: list, include_global: bool = True,
+                  limit: int = 30) -> dict:
+        project_id = self._project(project_id)
+        include_global = _flag("include_global", include_global)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ServiceError("invalid_argument", "limit must be an integer between 1 and 100")
+        try:
+            paths = paths_arg(paths, pattern=False)
+        except ValueError as exc:
+            raise ServiceError("invalid_argument", str(exc)) from None
+        items = self.store.memories_for_files(project_id, paths, include_global=include_global, limit=limit + 1)
+        return {"items": items[:limit], "count": min(len(items), limit), "truncated": len(items) > limit}
+
+    # -- worktree coordination -----------------------------------------------------
+
+    @staticmethod
+    def _worktree(value: str) -> str:
+        try:
+            key = normalize_path(value)
+        except ValueError as exc:
+            raise ServiceError("invalid_argument", f"worktree: {exc}") from None
+        if not key.strip() or any(char in key for char in "*?[]"):
+            raise ServiceError("invalid_argument", "worktree must be a non-empty shared key, not a glob")
+        return key
+
+    @staticmethod
+    def _claim_actor(caller: Caller) -> str:
+        actor = caller.actor
+        if not actor.strip() or actor == "agent" or len(actor) > 64:
+            raise ServiceError("invalid_argument", "use an explicit, unique agent_id (max 64 characters)")
+        return actor
+
+    def claim(self, caller: Caller, *, project_id: str, worktree: str, ttl_minutes: int = 60) -> dict:
+        project_id = self._project(project_id, allow_global=False)
+        key = self._worktree(worktree)
+        agent = self._claim_actor(caller)
+        if type(ttl_minutes) is not int or not 1 <= ttl_minutes <= 1440:
+            raise ServiceError("invalid_argument", "ttl_minutes must be an integer between 1 and 1440")
+        self._reject_secrets("claim", project_id, caller, [("worktree", key)])
+        now = _now()
+        return self.store.claim_worktree(project_id, key, agent, now=now.isoformat(),
+                                         expires_at=(now + timedelta(minutes=ttl_minutes)).isoformat())
+
+    def release(self, caller: Caller, *, project_id: str, worktree: str) -> dict:
+        project_id = self._project(project_id, allow_global=False)
+        return self.store.release_worktree(project_id, self._worktree(worktree), self._claim_actor(caller),
+                                           now=_now().isoformat())
+
+    def claims(self, caller: Caller, *, project_id: str, worktree: Optional[str] = None, limit: int = 30) -> dict:
+        project_id = self._project(project_id, allow_global=False)
+        key = self._worktree(worktree) if worktree is not None else None
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ServiceError("invalid_argument", "limit must be an integer between 1 and 100")
+        items = self.store.list_claims(project_id, worktree=key, now=_now().isoformat(), limit=limit + 1)
+        return {"items": items[:limit], "count": min(len(items), limit), "truncated": len(items) > limit}
 
     # -- projects -----------------------------------------------------------------
 

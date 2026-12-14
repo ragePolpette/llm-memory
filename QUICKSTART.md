@@ -92,6 +92,24 @@ When it stops being true, replace it:
 
 Then add the agent instructions from the README ("Using it as the agent's memory") to `CLAUDE.md` or `AGENTS.md`, so agents call these tools without being asked.
 
+## Prepare to edit
+
+Save a file-scoped rule, then look it up before touching the files:
+
+```json
+{"tool":"memory.save","arguments":{"project_id":"my-project","type":"constraint","statement":"Keep migration SQL portable.","paths":["db/**/*.sql"]}}
+{"tool":"memory.for_files","arguments":{"project_id":"my-project","paths":["db/schema.sql","db/migrations/next.sql"]}}
+```
+
+With a shared worktree key and a unique session ID, check who's working there, then claim it.
+Renew while working if needed, or release when done.
+
+```json
+{"tool":"memory.claims","arguments":{"project_id":"my-project"}}
+{"tool":"memory.claim","arguments":{"project_id":"my-project","worktree":"machine-a/schema-fix","agent_id":"codex-session-42","ttl_minutes":60}}
+{"tool":"memory.release","arguments":{"project_id":"my-project","worktree":"machine-a/schema-fix","agent_id":"codex-session-42"}}
+```
+
 ## Inspect
 
 ```bash

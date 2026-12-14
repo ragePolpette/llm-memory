@@ -9,7 +9,7 @@ import sqlite3
 
 import pytest
 
-from src.store_v2.schema import LATEST_VERSION, MIGRATIONS, apply_migrations, _split_statements
+from src.store_v2.schema import LATEST_VERSION, MIGRATIONS, _split_statements
 from src.store_v2.store import AuditRecord, Episode, MemoryStore
 
 CONTENTLESS = sqlite3.sqlite_version_info >= (3, 43, 0)
@@ -86,8 +86,10 @@ def test_migration_2_converts_contentless_tables(tmp_path):
 
 def test_migration_2_is_a_no_op_on_current_databases(tmp_path):
     conn = sqlite3.connect(tmp_path / "new.db", isolation_level=None)
-    assert apply_migrations(conn) == LATEST_VERSION
+    conn.executescript(MIGRATIONS[0][1])
     before = conn.execute("SELECT name, sql FROM sqlite_master ORDER BY name").fetchall()
-    conn.execute("PRAGMA user_version = 1")
-    assert apply_migrations(conn) == LATEST_VERSION
+    conn.execute("BEGIN")
+    MIGRATIONS[1][1](conn)
+    conn.execute("COMMIT")
     assert conn.execute("SELECT name, sql FROM sqlite_master ORDER BY name").fetchall() == before
+    conn.close()

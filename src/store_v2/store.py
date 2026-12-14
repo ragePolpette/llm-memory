@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Iterable, Iterator, Optional
 from uuid import uuid4
 
+from .path_matching import matches
 from .schema import GLOBAL_PROJECT, apply_migrations
 
 MEMORY_TYPES = ("decision", "lesson", "fact", "constraint", "preference")
@@ -98,6 +99,7 @@ class Memory:
     valid_to: Optional[str] = None
     superseded_by: Optional[str] = None
     last_used_at: Optional[str] = None
+    paths: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.updated_at = self.updated_at or self.created_at
@@ -369,6 +371,10 @@ class MemoryStore:
         if memory.type not in MEMORY_TYPES:
             raise StoreError(f"invalid memory type: {memory.type!r}")
         digest = content_hash(memory.type, memory.statement)
+        if memory.paths:
+            # Keep the original identity for unscoped memories and keep glob case significant.
+            scope = json.dumps(sorted(set(memory.paths)), ensure_ascii=False)
+            digest = hashlib.sha256(f"{digest}\x1f{scope}".encode()).hexdigest()
         sources = list(dict.fromkeys(sources))
         with self.transaction() as conn:
             self._require_project(conn, memory.project_id)
@@ -385,13 +391,14 @@ class MemoryStore:
             conn.execute(
                 "INSERT INTO memories(id, project_id, type, statement, why, how, impact, impact_note, tags_json,"
                 " metadata_json, source, actor, confidence, content_hash, created_at, updated_at, valid_from, valid_to,"
-                " superseded_by, last_used_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " superseded_by, last_used_at, paths_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     memory.id, memory.project_id, memory.type, memory.statement, memory.why, memory.how, memory.impact,
                     memory.impact_note, json.dumps(memory.tags, ensure_ascii=False),
                     json.dumps(memory.metadata, ensure_ascii=False), memory.source, memory.actor,
                     max(0.0, min(1.0, float(memory.confidence))), digest, memory.created_at, memory.updated_at,
                     memory.valid_from, memory.valid_to, memory.superseded_by, memory.last_used_at,
+                    json.dumps(memory.paths, ensure_ascii=False),
                 ),
             )
             if supersedes:
@@ -532,7 +539,75 @@ class MemoryStore:
             "valid_to": row["valid_to"],
             "superseded_by": row["superseded_by"],
             "last_used_at": row["last_used_at"],
+            "paths": json.loads(row["paths_json"]),
         }
+
+    def memories_for_files(self, project_id: str, paths: list[str], *, include_global: bool, limit: int) -> list[dict]:
+        projects = [project_id, GLOBAL_PROJECT] if include_global and project_id != GLOBAL_PROJECT else [project_id]
+        rows = self._read(
+            "SELECT id, project_id, type, statement, paths_json FROM memories"
+            " WHERE project_id IN (" + ",".join("?" for _ in projects) + ")"
+            " AND valid_to IS NULL AND paths_json <> '[]'"
+            " ORDER BY type <> 'constraint', project_id <> ?, updated_at DESC, id",
+            [*projects, project_id],
+        )
+        result = []
+        segments = [(path, path.split("/")) for path in paths]
+        for row in rows:
+            globs = json.loads(row["paths_json"])
+            patterns = [glob.split("/") for glob in globs]
+            matched = [path for path, parts in segments if any(matches(parts, pattern) for pattern in patterns)]
+            if matched:
+                result.append({k: row[k] for k in ("id", "project_id", "type", "statement")}
+                              | {"paths": globs, "matched_paths": matched})
+                if len(result) >= limit:
+                    break
+        return result
+
+    # -- temporary coordination; deliberately never indexed ----------------------
+
+    def claim_worktree(self, project_id: str, worktree: str, agent_id: str, *, now: str, expires_at: str) -> dict:
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM worktree_claims WHERE expires_at <= ?", (now,))
+            row = conn.execute(
+                "SELECT * FROM worktree_claims WHERE project_id = ? AND worktree = ?", (project_id, worktree),
+            ).fetchone()
+            if row is not None and row["agent_id"] != agent_id:
+                return {"acquired": False, "claim": dict(row)}
+            claimed_at = row["claimed_at"] if row is not None else now
+            conn.execute(
+                "INSERT INTO worktree_claims(project_id, worktree, agent_id, claimed_at, updated_at, expires_at)"
+                " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(project_id, worktree) DO UPDATE"
+                " SET updated_at = excluded.updated_at, expires_at = excluded.expires_at",
+                (project_id, worktree, agent_id, claimed_at, now, expires_at),
+            )
+            self._insert_audit(conn, AuditRecord(action="claim", actor=agent_id,
+                               payload={"project_id": project_id, "outcome": "renewed" if row else "acquired"}))
+            return {"acquired": True, "claim": {"project_id": project_id, "worktree": worktree,
+                    "agent_id": agent_id, "claimed_at": claimed_at, "updated_at": now, "expires_at": expires_at}}
+
+    def release_worktree(self, project_id: str, worktree: str, agent_id: str, *, now: str) -> dict:
+        with self.transaction() as conn:
+            row = conn.execute(
+                "SELECT * FROM worktree_claims WHERE project_id = ? AND worktree = ? AND expires_at > ?",
+                (project_id, worktree, now),
+            ).fetchone()
+            if row is None:
+                return {"released": False, "claim": None}
+            if row["agent_id"] != agent_id:
+                return {"released": False, "claim": dict(row)}
+            conn.execute("DELETE FROM worktree_claims WHERE project_id = ? AND worktree = ?", (project_id, worktree))
+            self._insert_audit(conn, AuditRecord(action="release", actor=agent_id,
+                               payload={"project_id": project_id, "outcome": "released"}))
+            return {"released": True, "claim": None}
+
+    def list_claims(self, project_id: str, *, worktree: str | None, now: str, limit: int) -> list[dict]:
+        sql = "SELECT * FROM worktree_claims WHERE project_id = ? AND expires_at > ?"
+        params = [project_id, now]
+        if worktree is not None:
+            sql += " AND worktree = ?"
+            params.append(worktree)
+        return [dict(row) for row in self._read(sql + " ORDER BY updated_at DESC, worktree LIMIT ?", [*params, limit])]
 
     # -- full-text search -------------------------------------------------------
 
