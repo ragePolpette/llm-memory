@@ -7,6 +7,7 @@ import pytest
 
 from src.mcp_server import tools_v2
 from src.store_v2 import schema
+from src.store_v2.path_matching import matches, normalize_path
 from src.store_v2.retrieval import HybridRetriever
 from src.store_v2.service import Caller, MemoryServiceV2, ServiceError
 from src.store_v2.store import MemoryStore
@@ -60,6 +61,18 @@ def test_relative_matching_dedup_scope_and_current_only(service):
     limited = service.for_files(ACTOR, project_id=PROJECT, paths=["db/schema.sql"], limit=1)
     assert limited["count"] == 1 and limited["truncated"]
     assert service.for_files(ACTOR, project_id=PROJECT, paths=["src/schema.py"])["items"] == []
+
+
+@pytest.mark.parametrize("glob, path, expected", [
+    ("app/[id]/page.tsx", "app/[id]/page.tsx", True),
+    ("app/[id].tsx", "app/[id].tsx", True),
+    ("app/[id].tsx", "app/i.tsx", False),  # [id] is not the character class "i" or "d"
+    ("app/[[...slug]]/*.tsx", "app/[[...slug]]/page.tsx", True),
+    ("app/**/[id].tsx", "app/a/b/[id].tsx", True),
+    ("app/*.tsx", "app/[id].tsx", True),
+])
+def test_square_brackets_in_globs_are_literal(glob, path, expected):
+    assert matches(path.split("/"), normalize_path(glob, pattern=True).split("/")) is expected
 
 
 def test_identical_statement_with_different_path_does_not_get_dropped(service):
