@@ -544,6 +544,27 @@ class MemoryStore:
             "title": row["title"],
         }
 
+    def digest_memories(self, project_id: str, *, include_global: bool, limit: int) -> tuple[list[dict], int, int]:
+        """Active constraints and high-impact memories, requested project first, constraints first.
+
+        Returns (rows, how many qualify, how many are active) over the projects asked for.
+        """
+
+        projects = [project_id, GLOBAL_PROJECT] if include_global and project_id != GLOBAL_PROJECT else [project_id]
+        marks = ",".join("?" for _ in projects)
+        base = f" FROM memories WHERE project_id IN ({marks}) AND valid_to IS NULL"
+        key = " AND (type = 'constraint' OR impact = 'high')"
+        rows = self._read(
+            "SELECT id, project_id, type, impact, title, statement, paths_json" + base + key
+            + " ORDER BY project_id <> ?, type <> 'constraint', updated_at DESC, id LIMIT ?",
+            [*projects, project_id, limit],
+        )
+        eligible = self._read("SELECT COUNT(1) AS c" + base + key, projects)[0]["c"]
+        active = self._read("SELECT COUNT(1) AS c" + base, projects)[0]["c"]
+        return ([{"id": row["id"], "project_id": row["project_id"], "type": row["type"], "impact": row["impact"],
+                  "title": row["title"], "statement": row["statement"], "paths": json.loads(row["paths_json"])}
+                 for row in rows], eligible, active)
+
     def memories_for_files(self, project_id: str, paths: list[str], *, include_global: bool, limit: int) -> list[dict]:
         projects = [project_id, GLOBAL_PROJECT] if include_global and project_id != GLOBAL_PROJECT else [project_id]
         rows = self._read(

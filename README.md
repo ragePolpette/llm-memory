@@ -147,6 +147,12 @@ Every tool accepts `agent_id`. Results are JSON; errors come back as `{"ok": fal
 
 ### File scope and worktree coordination
 
+`memory.digest` lists what exists, one line per memory: every active constraint and every high-impact memory of
+the project, then the global ones. An agent that reads it at the start of the work sees rules it would never have
+thought to search for. `POST /api/tool/<name>` runs any tool with a plain JSON body (no MCP session, same bearer
+token as `/mcp`), which is what `integrations/claude_code/` uses to hand the digest, the memories that match a
+prompt and the rules for a file to Claude Code without the agent having to ask.
+
 Give a memory a `title`: one line, in the words you would search with ("Restoring the office VPN"),
 not a label. It is searched first, leads the text that is embedded, and shows in every listing; a
 statement full of paths and addresses is a poor thing to match a question against. `memory.recall`

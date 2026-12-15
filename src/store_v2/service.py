@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Optional
 
+from .digest import derive_title, render as render_digest
 from .path_matching import normalize_path, paths_arg
 from .retrieval import HybridRetriever
 from .schema import GLOBAL_PROJECT
@@ -351,6 +352,26 @@ class MemoryServiceV2:
             raise ServiceError("invalid_argument", str(exc)) from None
         items = self.store.memories_for_files(project_id, paths, include_global=include_global, limit=limit + 1)
         return {"items": items[:limit], "count": min(len(items), limit), "truncated": len(items) > limit}
+
+    def digest(self, caller: Caller, *, project_id: str, include_global: bool = True, limit: int = 60,
+               budget_chars: int = 8000) -> dict:
+        """One line per key memory: what exists, before any question is asked."""
+
+        project_id = self._project(project_id)
+        include_global = _flag("include_global", include_global)
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ServiceError("invalid_argument", "limit must be an integer between 1 and 100")
+        if type(budget_chars) is not int or not 500 <= budget_chars <= 20000:
+            raise ServiceError("invalid_argument", "budget_chars must be an integer between 500 and 20000")
+        rows, eligible, active = self.store.digest_memories(project_id, include_global=include_global, limit=limit)
+        items = [{"id": row["id"], "type": row["type"], "impact": row["impact"], "paths": row["paths"],
+                  "title": derive_title(row["statement"], row["title"]), "global": row["project_id"] != project_id}
+                 for row in rows]
+        while items and len(render_digest(project_id, items, eligible, active)) > budget_chars:
+            items.pop()
+        return {"project_id": project_id, "items": items, "shown": len(items), "eligible": eligible,
+                "active": active, "truncated": len(items) < eligible,
+                "text": render_digest(project_id, items, eligible, active)}
 
     # -- worktree coordination -----------------------------------------------------
 

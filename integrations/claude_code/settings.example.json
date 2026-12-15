@@ -1,0 +1,14 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "python", "args": ["C:/path/to/llm_memory_hook.py", "session-start"], "timeout": 10}]}
+    ],
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "python", "args": ["C:/path/to/llm_memory_hook.py", "user-prompt"], "timeout": 10}]}
+    ],
+    "PreToolUse": [
+      {"matcher": "Edit|Write",
+       "hooks": [{"type": "command", "command": "python", "args": ["C:/path/to/llm_memory_hook.py", "pre-edit"], "timeout": 10}]}
+    ]
+  }
+}

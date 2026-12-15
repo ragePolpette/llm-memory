@@ -7,6 +7,7 @@
     memory.get        one memory or episode by id
     memory.list       latest notes of a kind, or memories of a type, without a query
     memory.projects   list or create projects
+    memory.digest     one line per key memory (constraints, high impact): what exists, before any question
     memory.for_files  path-scoped memories for a set of repository files
     memory.claim      acquire or renew a temporary worktree claim
     memory.claims     inspect live claims for a project or worktree
@@ -194,6 +195,22 @@ TOOLS: list[Tool] = [
         },
     ),
     Tool(
+        name="memory.digest",
+        description="At the start of work on a project, list its key memories (every active constraint and every "
+                    "high-impact memory, project first, then global) one line each, with id, type, impact and "
+                    "paths. It shows rules you would not think to search for. Read one in full with memory.get, "
+                    "or search the rest with memory.recall. Local, no embedding request.",
+        inputSchema={
+            "type": "object",
+            "properties": {"project_id": _PROJECT, "include_global": {"type": "boolean", "default": True},
+                           "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 60},
+                           "budget_chars": {"type": "integer", "minimum": 500, "maximum": 20000, "default": 8000},
+                           "agent_id": _AGENT},
+            "required": ["project_id"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
         name="memory.for_files",
         description="Before editing files, load active memories whose globs match those repo-relative paths. "
                     "Includes matching global rules by default. Local, deterministic and no embedding request.",
@@ -267,6 +284,7 @@ def _dispatch(service: MemoryServiceV2) -> dict[str, Callable[..., dict]]:
         "memory.get": service.get,
         "memory.list": service.list,
         "memory.projects": service.projects,
+        "memory.digest": service.digest,
         "memory.for_files": service.for_files,
         "memory.claim": service.claim,
         "memory.release": service.release,

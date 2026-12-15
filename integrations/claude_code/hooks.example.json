@@ -1,0 +1,9 @@
+{
+  "url": "http://127.0.0.1:8767",
+  "agent_id": "claude-code",
+  "min_similarity": 0.5,
+  "projects": [
+    {"root": "C:/work/my-app", "project_id": "my-app"},
+    {"root": "C:/work/my-app-*", "project_id": "my-app"}
+  ]
+}

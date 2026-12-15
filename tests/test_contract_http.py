@@ -25,7 +25,7 @@ MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": 
 PROJECT = "contract-prj"
 AUDIT_ITEM_KEYS = {"id", "entry_id", "action", "actor", "reason", "payload", "created_at", "payload_preview"}
 TOOLS = {"memory.note", "memory.save", "memory.supersede", "memory.recall", "memory.get", "memory.list",
-         "memory.projects", "memory.for_files", "memory.claim", "memory.claims", "memory.release"}
+         "memory.projects", "memory.for_files", "memory.claim", "memory.claims", "memory.release", "memory.digest"}
 
 
 @pytest.fixture
