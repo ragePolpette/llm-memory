@@ -147,6 +147,13 @@ Every tool accepts `agent_id`. Results are JSON; errors come back as `{"ok": fal
 
 ### File scope and worktree coordination
 
+Give a memory a `title`: one line, in the words you would search with ("Restoring the office VPN"),
+not a label. It is searched first, leads the text that is embedded, and shows in every listing; a
+statement full of paths and addresses is a poor thing to match a question against. `memory.recall`
+returns at most `budget_chars` of text and clips an item longer than `max_item_chars` (it says so with
+`clipped`; `memory.get` returns the whole item). `eval/recall/` measures how well recall answers your
+own questions.
+
 `memory.recall` answers a semantic or keyword question. `memory.for_files` looks up rules
 even when the caller doesn't know which words to search for. Save a memory with `paths`,
 for example `["db/**/*.sql", "views/**/item?12.xsl"]`, and query with concrete paths such as

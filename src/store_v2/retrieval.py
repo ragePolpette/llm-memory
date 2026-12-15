@@ -44,6 +44,7 @@ class RecallItem:
     text: str
     item: dict
     similarity: Optional[float] = None  # cosine with the query; None when found by text only
+    clipped: bool = False  # the text was cut to max_item_chars
 
 
 @dataclass
@@ -91,7 +92,8 @@ class HybridRetriever:
 
     def recall(self, query: str, project_ids: Iterable[str], *, include_global: bool = True,
                kinds: Iterable[str] = ("memory", "episode"), include_closed: bool = False,
-               limit: int = 10, budget_chars: Optional[int] = None) -> RecallResult:
+               limit: int = 10, budget_chars: Optional[int] = None,
+               max_item_chars: Optional[int] = None) -> RecallResult:
         projects = list(dict.fromkeys(project_ids))
         if include_global and GLOBAL_PROJECT not in projects:
             projects.append(GLOBAL_PROJECT)
@@ -142,12 +144,16 @@ class HybridRetriever:
             if item is None:  # removed between search and fetch
                 continue
             text = render(item)
+            clipped = max_item_chars is not None and len(text) > max_item_chars
+            if clipped:
+                text = text[:max_item_chars].rstrip() + " […]"
             if budget_chars is not None and result.items and result.used_chars + len(text) > budget_chars:
+                # a shorter item further down may still fit: skip this one instead of stopping
                 result.truncated = True
-                break
+                continue
             result.items.append(RecallItem(kind, item_id, meta["project_id"], round(meta["score"], 6),
                                            meta["matched_by"], text, item,
                                            round(similarities[(kind, item_id)], 4)
-                                           if (kind, item_id) in similarities else None))
+                                           if (kind, item_id) in similarities else None, clipped))
             result.used_chars += len(text)
         return result

@@ -90,6 +90,7 @@ TOOLS: list[Tool] = [
             "properties": {
                 "project_id": _PROJECT,
                 "type": {"type": "string", "enum": list(MEMORY_TYPES)},
+                "title": {"type": "string", "maxLength": 120, "description": "Short headline in plain words: what this is about and when it applies, as you would search for it. One line."},
                 "statement": {"type": "string", "description": "One self-contained sentence (max 1000 chars)."},
                 "why": {"type": "string", "description": "Reason or cause. Required for decision and lesson."},
                 "how": {"type": "string", "description": "How to apply it, or how it was found."},
@@ -138,7 +139,7 @@ TOOLS: list[Tool] = [
         name="memory.recall",
         description=(
             "Search the project's memories and notes (and global rules) by meaning and by exact terms. Ask a "
-            "question or name the identifier you need (ticket, config key, error). Results are cut to budget_chars. "
+            "question or name the identifier you need (ticket, config key, error). Results are cut to budget_chars, and an item longer than max_item_chars is clipped (clipped: true; memory.get returns it whole). "
             "Closed memories are hidden unless include_closed is true (useful for 'what did we use before?'). "
             "Each item reports its similarity to the query (0-1, null if unknown): items being returned does not mean they answer the "
             "question, so say you do not know when none of them does."
@@ -153,6 +154,7 @@ TOOLS: list[Tool] = [
                 "include_closed": {"type": "boolean", "default": False},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 8},
                 "budget_chars": {"type": "integer", "minimum": 200, "default": 6000},
+                "max_item_chars": {"type": "integer", "minimum": 200, "maximum": 20000, "default": 1500},
                 "agent_id": _AGENT,
             },
             "required": ["project_id", "query"],

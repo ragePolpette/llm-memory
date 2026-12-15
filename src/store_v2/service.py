@@ -45,7 +45,7 @@ WHY_REQUIRED = ("decision", "lesson")
 SOURCE_KINDS = ("episode", "memory", "external")
 
 LIMITS = {"statement": 1000, "content": 8000, "why": 2000, "how": 2000, "context": 4000, "impact_note": 1000,
-          "reason": 500, "query": 2000, "display_name": 200, "description": 2000}
+          "reason": 500, "query": 2000, "title": 120, "display_name": 200, "description": 2000}
 
 
 class ServiceError(Exception):
@@ -185,13 +185,16 @@ class MemoryServiceV2:
     def save(self, caller: Caller, *, project_id: str, type: str, statement: str, why: str = "", how: str = "",
              impact: Optional[str] = None, impact_note: str = "", evidence: Optional[list] = None,
              tags: Optional[list] = None, confidence: Optional[float] = None,
-             supersedes: Optional[str] = None, paths: Optional[list] = None) -> dict:
+             supersedes: Optional[str] = None, paths: Optional[list] = None, title: Optional[str] = None) -> dict:
         project_id = self._project(project_id)
         if type not in MEMORY_TYPES:
             raise ServiceError("invalid_argument", f"type must be one of {', '.join(MEMORY_TYPES)}")
         statement = _text("statement", statement, required=True)
         why = _text("why", why, required=type in WHY_REQUIRED)
         how = _text("how", how)
+        title = _text("title", title)
+        if "\n" in title:
+            raise ServiceError("invalid_argument", "title must be a single line")
         impact_note = _text("impact_note", impact_note)
         if impact is not None and impact not in IMPACTS:
             raise ServiceError("invalid_argument", "impact must be low, medium or high")
@@ -213,12 +216,12 @@ class MemoryServiceV2:
         if caller.source == "distilled" and not sources:
             raise ServiceError("invalid_argument", "a distilled memory must cite the episodes or memories it comes from")
         self._reject_secrets("save", project_id, caller, [
-            ("statement", statement), ("why", why), ("how", how), ("impact_note", impact_note), ("tags", tags),
+            ("statement", statement), ("why", why), ("how", how), ("title", title), ("impact_note", impact_note), ("tags", tags),
             ("evidence", [ref for kind, ref in sources if kind == "external"]), ("paths", paths),
         ])
         memory = Memory(project_id=project_id, type=type, statement=statement, actor=caller.actor, source=caller.source,
                         why=why, how=how, impact=impact, impact_note=impact_note, tags=tags,
-                        confidence=float(confidence), paths=paths)
+                        confidence=float(confidence), paths=paths, title=title)
         try:
             memory_id, created = self.store.add_memory(memory, sources=sources, supersedes=supersedes, audit=AuditRecord(
                 action="save", actor=caller.actor,
@@ -264,7 +267,7 @@ class MemoryServiceV2:
 
     def recall(self, caller: Caller, *, query: str, project_id: str, include_global: bool = True,
                kinds: Optional[list] = None, include_closed: bool = False, limit: int = 8,
-               budget_chars: Optional[int] = 6000) -> dict:
+               budget_chars: Optional[int] = 6000, max_item_chars: Optional[int] = 1500) -> dict:
         project_id = self._project(project_id)
         query = _text("query", query, required=True)
         include_global = _flag("include_global", include_global)
@@ -276,8 +279,11 @@ class MemoryServiceV2:
             raise ServiceError("invalid_argument", "limit must be an integer between 1 and 50")
         if budget_chars is not None and (not isinstance(budget_chars, int) or budget_chars < 200):
             raise ServiceError("invalid_argument", "budget_chars must be an integer of at least 200")
+        if max_item_chars is not None and (type(max_item_chars) is not int or not 200 <= max_item_chars <= 20000):
+            raise ServiceError("invalid_argument", "max_item_chars must be an integer between 200 and 20000")
         result = self.retriever.recall(query, [project_id], include_global=include_global, kinds=kinds,
-                                       include_closed=include_closed, limit=limit, budget_chars=budget_chars)
+                                       include_closed=include_closed, limit=limit, budget_chars=budget_chars,
+                                       max_item_chars=max_item_chars)
         self.store.touch_memories(item.id for item in result.items if item.kind == "memory")
         items = []
         for item in result.items:
@@ -287,9 +293,11 @@ class MemoryServiceV2:
                 entry.update({"type": item.item["type"], "impact": item.item["impact"],
                               "confidence": item.item["confidence"], "created_at": item.item["created_at"],
                               "valid_to": item.item["valid_to"], "superseded_by": item.item["superseded_by"],
-                              "paths": item.item["paths"]})
+                              "paths": item.item["paths"], "title": item.item["title"]})
             else:
                 entry.update({"event_type": item.item["event_type"], "created_at": item.item["created_at"]})
+            if item.clipped:
+                entry["clipped"] = True
             items.append(entry)
         return {"items": items, "mode": result.mode, "degraded": result.degraded, "truncated": result.truncated,
                 "used_chars": result.used_chars, "best_similarity": result.best_similarity}
