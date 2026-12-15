@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import ipaddress
 import json
@@ -23,7 +24,7 @@ from datetime import datetime, timezone
 from src.config import Config, get_config
 from src.logging_setup import configure_logging
 from src.mcp_server.mcp_transport import LegacySseTransport, StreamableTransport
-from src.mcp_server.tools_v2 import register_tools_v2
+from src.mcp_server.tools_v2 import call as call_tool, register_tools_v2
 from src.store_v2.runtime import Runtime, build_runtime
 
 configure_logging()
@@ -31,7 +32,7 @@ logger = structlog.get_logger()
 
 API_TOKEN_ENV = "LLM_MEMORY_API_TOKEN"
 ADMIN_TOKEN_ENV = "LLM_MEMORY_ADMIN_TOKEN"
-PROTECTED_MCP_PREFIXES = ("/mcp", "/sse", "/messages")
+PROTECTED_MCP_PREFIXES = ("/mcp", "/sse", "/messages", "/api")
 ADMIN_PREFIX = "/admin"
 
 runtime: Runtime | None = None
@@ -595,8 +596,39 @@ async def admin_projects(request: Request):
     })
 
 
+_API_STATUS = {"invalid_argument": 400, "secret_rejected": 400, "not_found": 404, "unknown_tool": 404,
+               "conflict": 409}
+
+
+async def api_tool(request: Request):
+    """POST /api/tool/<name> with the tool's arguments as a JSON object, for callers that do not speak MCP.
+
+    Same tools, validation and logging as /mcp (it goes through the same call), same bearer token.
+    Meant for hooks: a stateless request with no handshake.
+    """
+
+    if runtime is None:
+        return _not_ready()
+    try:
+        arguments = await request.json()
+    except ValueError:
+        return JSONResponse({"ok": False, "error": {"code": "invalid_argument", "message": "body must be JSON"}},
+                            status_code=400)
+    if not isinstance(arguments, dict):
+        return JSONResponse({"ok": False, "error": {"code": "invalid_argument",
+                                                    "message": "body must be a JSON object of arguments"}},
+                            status_code=400)
+    name = request.path_params["name"]
+    name = name if name.startswith("memory.") else f"memory.{name}"
+    result = await asyncio.to_thread(call_tool, runtime.service, name, arguments)
+    payload = json.loads(result.content[0].text)
+    status = 200 if payload.get("ok") else _API_STATUS.get(payload.get("error", {}).get("code"), 500)
+    return JSONResponse(payload, status_code=status)
+
+
 routes = [
     Route("/health", health, methods=["GET"]),
+    Route("/api/tool/{name}", api_tool, methods=["POST"]),
     Route("/admin/audit", admin_audit, methods=["GET"]),
     Route("/admin/projects", admin_projects, methods=["GET"]),
     Route("/mcp", endpoint=streamable_http_app, methods=["GET", "POST", "DELETE"]),
