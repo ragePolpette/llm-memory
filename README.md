@@ -152,7 +152,8 @@ even when the caller doesn't know which words to search for. Save a memory with 
 for example `["db/**/*.sql", "views/**/item?12.xsl"]`, and query with concrete paths such as
 `["db/schema.sql", "views/admin/itemA12.xsl"]`. Matching is case-sensitive and normalizes
 Windows separators. `*` and `?` don't cross directories; `**` as a whole segment matches
-zero or more directories (or path components at the end). Paths must be relative to the repository.
+zero or more directories (or path components at the end). `[` and `]` are ordinary characters, not
+character classes, so `app/[id].tsx` matches that file. Paths must be relative to the repository.
 The lookup returns active matching memories, including matching global memories by default, with
 `matched_paths` and `truncated` indicating whether more matches exist than the requested limit.
 Unscoped and closed memories don't participate. The lookup does not read files or call an embedder.

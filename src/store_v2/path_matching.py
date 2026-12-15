@@ -33,8 +33,15 @@ def paths_arg(values: object, *, pattern: bool) -> list[str]:
     return list(dict.fromkeys(normalize_path(value, pattern=pattern) for value in values))
 
 
+def _literal_brackets(segment: str) -> str:
+    """fnmatch reads [..] as a character class; here only * and ? are wildcards, so [id].tsx means [id].tsx."""
+    return segment.replace("[", "[[]")
+
+
 def matches(path: Sequence[str], pattern: Sequence[str]) -> bool:
-    """* and ? stay within one segment; ** consumes zero or more segments."""
+    """* and ? stay within one segment; ** consumes zero or more segments; [ and ] are literal."""
+    pattern = [segment if segment == "**" else _literal_brackets(segment) for segment in pattern]
+
     @lru_cache(maxsize=None)
     def visit(i: int, j: int) -> bool:
         if j == len(pattern):
