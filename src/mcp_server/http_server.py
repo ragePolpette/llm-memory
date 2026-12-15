@@ -370,7 +370,7 @@ def _replay_receive(messages: list[dict[str, Any]]) -> Receive:
 def init_components() -> None:
     global runtime, mcp_server, sse_transport, streamable_session_manager, app_config
 
-    config = get_config(create_dirs=False)
+    config = get_config()
     validate_bind(config)
     app_config = config
     runtime = build_runtime()
@@ -609,7 +609,7 @@ app = Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(BearerA
 
 
 def main() -> None:
-    run_config = get_config(create_dirs=False)
+    run_config = get_config()
     try:
         validate_bind(run_config)
     except InsecureBindError as exc:

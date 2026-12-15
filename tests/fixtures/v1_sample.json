@@ -1,0 +1,218 @@
+{
+  "audit": [
+    {
+      "action": "fast_write",
+      "id": 8,
+      "payload": {
+        "distillation_status": "pending",
+        "event_type": "observation",
+        "project_id": "prj-mig",
+        "resolved": false,
+        "source": "mcp",
+        "workspace_id": "default"
+      }
+    },
+    {
+      "action": "write_attempt",
+      "id": 7,
+      "payload": {
+        "accepted": true,
+        "category": "semantic_memory",
+        "confidence": 0.78,
+        "decision": "accepted",
+        "internal_reason": null,
+        "normalized_summary": "Il sistema deve usare dipendenze con almeno 45 giorni.",
+        "outcome": "accepted",
+        "policy_version": "persistence-v1",
+        "reason_codes": [
+          "REUSABLE_FACT",
+          "BEYOND_SESSION"
+        ],
+        "scope": {
+          "agent_id": "agent-v1",
+          "project_id": "__global__",
+          "scope_level": "global",
+          "user_id": null,
+          "workspace_id": "__global__"
+        },
+        "source": "user",
+        "source_type": "user",
+        "write_path": "add"
+      }
+    },
+    {
+      "action": "invalidate",
+      "id": 6,
+      "payload": {
+        "internal_write": {
+          "accepted": true,
+          "category": "internal_invalidation_entry",
+          "confidence": 1.0,
+          "decision": "accepted_internal",
+          "internal_reason": "Redis rimosso",
+          "normalized_summary": "Redis rimosso",
+          "policy_version": "internal-persistence-v1",
+          "reason_codes": [
+            "INTERNAL_GOVERNANCE",
+            "INVALIDATION_ENTRY"
+          ],
+          "source": "internal_governance",
+          "source_type": "internal_governance",
+          "write_path": "invalidate"
+        },
+        "invalidation_entry_id": "57c09476-86e1-46f5-94f7-25fdc2f5885d"
+      }
+    },
+    {
+      "action": "write_attempt",
+      "id": 5,
+      "payload": {
+        "accepted": true,
+        "category": "internal_invalidation_entry",
+        "confidence": 1.0,
+        "decision": "accepted_internal",
+        "internal_reason": "Redis rimosso",
+        "normalized_summary": "Redis rimosso",
+        "outcome": "accepted_internal",
+        "policy_version": "internal-persistence-v1",
+        "reason_codes": [
+          "INTERNAL_GOVERNANCE",
+          "INVALIDATION_ENTRY"
+        ],
+        "scope": {
+          "agent_id": "agent-v1",
+          "project_id": "prj-mig",
+          "scope_level": "project",
+          "user_id": null,
+          "workspace_id": "default"
+        },
+        "source": "internal_governance",
+        "source_type": "internal_governance",
+        "write_path": "invalidate"
+      }
+    },
+    {
+      "action": "write_attempt",
+      "id": 4,
+      "payload": {
+        "accepted": true,
+        "category": "semantic_memory",
+        "confidence": 0.78,
+        "decision": "accepted",
+        "internal_reason": null,
+        "normalized_summary": "Il sistema usa Redis come cache delle sessioni.",
+        "outcome": "accepted",
+        "policy_version": "persistence-v1",
+        "reason_codes": [
+          "REUSABLE_FACT",
+          "BEYOND_SESSION"
+        ],
+        "scope": {
+          "agent_id": "agent-v1",
+          "project_id": "prj-mig",
+          "scope_level": "project",
+          "user_id": null,
+          "workspace_id": "default"
+        },
+        "source": "user",
+        "source_type": "user",
+        "write_path": "add"
+      }
+    },
+    {
+      "action": "write_attempt",
+      "id": 3,
+      "payload": {
+        "accepted": true,
+        "category": "semantic_memory",
+        "confidence": 0.78,
+        "decision": "accepted",
+        "internal_reason": null,
+        "normalized_summary": "Il sistema richiede che il backup finisca entro le sei.",
+        "outcome": "accepted",
+        "policy_version": "persistence-v1",
+        "reason_codes": [
+          "REUSABLE_FACT",
+          "BEYOND_SESSION"
+        ],
+        "scope": {
+          "agent_id": "agent-v1",
+          "project_id": "prj-mig",
+          "scope_level": "project",
+          "user_id": null,
+          "workspace_id": "default"
+        },
+        "source": "user",
+        "source_type": "user",
+        "write_path": "add"
+      }
+    },
+    {
+      "action": "write_attempt",
+      "id": 2,
+      "payload": {
+        "accepted": true,
+        "category": "stable_preference",
+        "confidence": 0.88,
+        "decision": "accepted",
+        "internal_reason": null,
+        "normalized_summary": "Il progetto usa sempre ntfy per le notifiche urgenti.",
+        "outcome": "accepted",
+        "policy_version": "persistence-v1",
+        "reason_codes": [
+          "STABLE_PREFERENCE",
+          "BEYOND_SESSION"
+        ],
+        "scope": {
+          "agent_id": "agent-v1",
+          "project_id": "prj-mig",
+          "scope_level": "project",
+          "user_id": null,
+          "workspace_id": "default"
+        },
+        "source": "user",
+        "source_type": "user",
+        "write_path": "add"
+      }
+    },
+    {
+      "action": "write_attempt",
+      "id": 1,
+      "payload": {
+        "accepted": true,
+        "category": "semantic_memory",
+        "confidence": 0.78,
+        "decision": "accepted",
+        "internal_reason": null,
+        "normalized_summary": "Il sistema usa PostgreSQL 16 per la fatturazione.",
+        "outcome": "accepted",
+        "policy_version": "persistence-v1",
+        "reason_codes": [
+          "REUSABLE_FACT",
+          "BEYOND_SESSION"
+        ],
+        "scope": {
+          "agent_id": "agent-v1",
+          "project_id": "prj-mig",
+          "scope_level": "project",
+          "user_id": null,
+          "workspace_id": "default"
+        },
+        "source": "user",
+        "source_type": "user",
+        "write_path": "add"
+      }
+    }
+  ],
+  "ids": {
+    "assumption": "0a932b6c-c4a8-4893-82b8-81ea0bf7892d",
+    "decision": "4a3a9128-af22-4f84-aa3f-2373df32aaf5",
+    "fast": "20e3ffe6-ef2b-4767-8e31-08a74e82c081",
+    "global": "cb3a66a9-cc87-49a2-84db-f9f800d97b91",
+    "gone": "5cc0f151-a55a-4806-b8bd-89a47cd9b28b",
+    "kept": "2c1de252-cb2f-46c9-bb9a-d246a405bd84"
+  },
+  "max_audit_id": 8,
+  "project": "prj-mig",
+  "project_display_name": "prj-mig"
+}

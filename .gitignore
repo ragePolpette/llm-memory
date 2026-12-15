@@ -43,6 +43,7 @@ data/
 .local/
 models/
 *.db
+!tests/fixtures/*.db
 *.sqlite
 *.sqlite3
 *.duckdb

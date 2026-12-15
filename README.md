@@ -254,7 +254,7 @@ MemoryServiceV2 (src/store_v2/service.py)    validation, secret rejection, audit
 MemoryStore (store.py, schema.py)            SQLite, FTS5, optional sqlite-vec
 ```
 
-Transports: streamable HTTP (`src/mcp_server/http_server.py`) and stdio (`src/mcp_server/server.py`). The modules under `src/service/`, `src/storage/`, `src/vectordb/`, `src/embedding/` and `src/interop/` are the v1 runtime, kept only for the migration and the `llm-memory-fast-distill` CLI; the servers do not use them.
+Transports: streamable HTTP (`src/mcp_server/http_server.py`) and stdio (`src/mcp_server/server.py`). The v1 runtime was removed; `src/store_v2/migrate_v1.py` still imports a v1 database once, at first start (`MEMORY_SQLITE_PATH`) or with `python -m src.store_v2.migrate_v1`.
 
 ## Development
 

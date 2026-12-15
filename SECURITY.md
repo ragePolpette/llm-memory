@@ -2,7 +2,7 @@
 
 ## Scope
 
-`llm-memory` is a local-first MCP memory service for a single workstation or a small trusted team. This policy covers the code in this repository: the v2 MCP server (stdio and HTTP transports), the v2 store and its embedding adapter, and the v1 runtime kept for migration.
+`llm-memory` is a local-first MCP memory service for a single workstation or a small trusted team. This policy covers the code in this repository: the v2 MCP server (stdio and HTTP transports), the v2 store and its embedding adapter, and the one-shot v1 migration.
 
 ## Threat Model
 
@@ -33,7 +33,6 @@ Memory text (statements, reasons, episode content) and recall queries are sent t
 - A compromised host, malicious local users, or a malicious MCP client. Worktree claims are advisory, use the same self-declared agent IDs, and do not enforce filesystem or Git permissions.
 - Accuracy of stored memories and prompt injection carried by them.
 - Third-party dependencies (pinned with hashes in `requirements.lock`) and the embedding provider you configure.
-- Legacy scripts under `scripts/legacy/`.
 
 ## Reporting a Vulnerability
 

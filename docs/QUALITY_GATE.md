@@ -20,8 +20,7 @@ pytest -q
 pytest --cov=src --cov-report=term-missing --cov-report=xml -q
 ```
 
-The lint scope intentionally targets the maintained runtime and test surface.
-Legacy migration helpers under `scripts/legacy/` are kept outside this gate.
+The lint scope targets the runtime and the tests.
 
 ## Coverage Threshold
 
