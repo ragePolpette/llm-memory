@@ -216,6 +216,24 @@ MIGRATIONS.append((3, """
 """))
 
 
+def _add_memory_title(conn: sqlite3.Connection) -> None:
+    """Memories get a short title, searched first; the full-text index is rebuilt with that column."""
+
+    conn.execute("ALTER TABLE memories ADD COLUMN title TEXT NOT NULL DEFAULT ''")
+    rows = conn.execute(
+        "SELECT map.rowid, m.statement, m.why, m.how, m.tags_json FROM memories_fts_map map"
+        " JOIN memories m ON m.id = map.memory_id"
+    ).fetchall()
+    conn.execute("DROP TABLE memories_fts")
+    conn.execute(f"CREATE VIRTUAL TABLE memories_fts USING fts5(title, statement, why, how, tags, {_FTS_TOKENIZE})")
+    conn.executemany(
+        "INSERT INTO memories_fts(rowid, title, statement, why, how, tags) VALUES (?,?,?,?,?,?)",
+        [(row[0], "", row[1], row[2], row[3], " ".join(json.loads(row[4] or "[]"))) for row in rows],
+    )
+
+
+MIGRATIONS.append((4, _add_memory_title))
+
 LATEST_VERSION = MIGRATIONS[-1][0]
 
 

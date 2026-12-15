@@ -1,0 +1,6 @@
+[
+  {"project_id": "my-project", "query": "the container crashes at startup under load, what should I change",
+   "expect": ["shm_size"]},
+  {"project_id": "my-project", "query": "which SQL functions can I use in the production migration",
+   "expect": ["compatibility_level", "DATEFROMPARTS"]}
+]

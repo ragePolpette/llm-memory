@@ -100,6 +100,7 @@ class Memory:
     superseded_by: Optional[str] = None
     last_used_at: Optional[str] = None
     paths: list[str] = field(default_factory=list)
+    title: str = ""
 
     def __post_init__(self) -> None:
         self.updated_at = self.updated_at or self.created_at
@@ -391,14 +392,14 @@ class MemoryStore:
             conn.execute(
                 "INSERT INTO memories(id, project_id, type, statement, why, how, impact, impact_note, tags_json,"
                 " metadata_json, source, actor, confidence, content_hash, created_at, updated_at, valid_from, valid_to,"
-                " superseded_by, last_used_at, paths_json) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                " superseded_by, last_used_at, paths_json, title) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     memory.id, memory.project_id, memory.type, memory.statement, memory.why, memory.how, memory.impact,
                     memory.impact_note, json.dumps(memory.tags, ensure_ascii=False),
                     json.dumps(memory.metadata, ensure_ascii=False), memory.source, memory.actor,
                     max(0.0, min(1.0, float(memory.confidence))), digest, memory.created_at, memory.updated_at,
                     memory.valid_from, memory.valid_to, memory.superseded_by, memory.last_used_at,
-                    json.dumps(memory.paths, ensure_ascii=False),
+                    json.dumps(memory.paths, ensure_ascii=False), memory.title,
                 ),
             )
             if supersedes:
@@ -431,8 +432,8 @@ class MemoryStore:
     def _index_memory(conn: sqlite3.Connection, memory: Memory) -> None:
         cursor = conn.execute("INSERT INTO memories_fts_map(memory_id) VALUES (?)", (memory.id,))
         conn.execute(
-            "INSERT INTO memories_fts(rowid, statement, why, how, tags) VALUES (?,?,?,?,?)",
-            (cursor.lastrowid, memory.statement, memory.why, memory.how, " ".join(memory.tags)),
+            "INSERT INTO memories_fts(rowid, title, statement, why, how, tags) VALUES (?,?,?,?,?,?)",
+            (cursor.lastrowid, memory.title, memory.statement, memory.why, memory.how, " ".join(memory.tags)),
         )
 
     def _close_memory(self, conn: sqlite3.Connection, memory_id: str, project_id: Optional[str], at: str,
@@ -540,12 +541,13 @@ class MemoryStore:
             "superseded_by": row["superseded_by"],
             "last_used_at": row["last_used_at"],
             "paths": json.loads(row["paths_json"]),
+            "title": row["title"],
         }
 
     def memories_for_files(self, project_id: str, paths: list[str], *, include_global: bool, limit: int) -> list[dict]:
         projects = [project_id, GLOBAL_PROJECT] if include_global and project_id != GLOBAL_PROJECT else [project_id]
         rows = self._read(
-            "SELECT id, project_id, type, statement, paths_json FROM memories"
+            "SELECT id, project_id, type, statement, title, paths_json FROM memories"
             " WHERE project_id IN (" + ",".join("?" for _ in projects) + ")"
             " AND valid_to IS NULL AND paths_json <> '[]'"
             " ORDER BY type <> 'constraint', project_id <> ?, updated_at DESC, id",
@@ -558,7 +560,7 @@ class MemoryStore:
             patterns = [glob.split("/") for glob in globs]
             matched = [path for path, parts in segments if any(matches(parts, pattern) for pattern in patterns)]
             if matched:
-                result.append({k: row[k] for k in ("id", "project_id", "type", "statement")}
+                result.append({k: row[k] for k in ("id", "project_id", "type", "title", "statement")}
                               | {"paths": globs, "matched_paths": matched})
                 if len(result) >= limit:
                     break
@@ -633,7 +635,7 @@ class MemoryStore:
         if "memory" in kinds:
             closed = "" if include_closed else "AND m.valid_to IS NULL"
             for row in self._read(
-                f"SELECT m.id, m.project_id, bm25(memories_fts, 3.0, 1.0, 1.0, 0.5) AS score FROM memories_fts"
+                f"SELECT m.id, m.project_id, bm25(memories_fts, 4.0, 3.0, 1.0, 1.0, 0.5) AS score FROM memories_fts"
                 f" JOIN memories_fts_map map ON map.rowid = memories_fts.rowid JOIN memories m ON m.id = map.memory_id"
                 f" WHERE memories_fts MATCH ? AND m.project_id IN ({marks}) {closed} ORDER BY score LIMIT ?",
                 [query, *projects, limit],
@@ -723,7 +725,8 @@ class MemoryStore:
         """Items without a vector for this version, oldest first: (kind, id, text to embed)."""
 
         rows = self._read(
-            "SELECT 'memory' AS kind, m.id, m.statement || CASE WHEN m.why != '' THEN char(10) || m.why ELSE '' END AS text,"
+            "SELECT 'memory' AS kind, m.id, CASE WHEN m.title != '' THEN m.title || char(10) ELSE '' END || m.statement"
+            " || CASE WHEN m.why != '' THEN char(10) || m.why ELSE '' END AS text,"
             " m.created_at FROM memories m WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.item_kind = 'memory'"
             " AND e.item_id = m.id AND e.version_id = ?)"
             # ciphertext carries no meaning: encrypted v1 memories are never sent for embedding
