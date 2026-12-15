@@ -6,7 +6,7 @@ import pytest
 from starlette.testclient import TestClient
 
 import src.mcp_server.http_server as http_server
-from src.store_v2.digest import derive_title
+from src.store_v2.digest import TITLE_CHARS, derive_title
 from src.store_v2.retrieval import HybridRetriever
 from src.store_v2.service import Caller, MemoryServiceV2, ServiceError
 from src.store_v2.store import MemoryStore
@@ -48,9 +48,9 @@ def test_derived_title_is_the_first_clause(statement, expected):
 
 
 def test_derived_title_is_cut_at_a_word_and_a_stored_title_wins():
-    long = "parola " * 40
+    long = "parola " * 60
     derived = derive_title(long)
-    assert len(derived) <= 110 and derived.endswith("…") and not derived.endswith(" …")
+    assert len(derived) <= TITLE_CHARS and derived.endswith("…") and not derived.endswith(" …")
     assert derive_title(long, "Titolo scelto") == "Titolo scelto"
 
 

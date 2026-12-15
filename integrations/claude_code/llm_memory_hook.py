@@ -29,8 +29,8 @@ from pathlib import Path
 from typing import Optional
 
 DEFAULTS = {"url": "http://127.0.0.1:8767", "agent_id": "claude-code", "min_similarity": 0.5,
-            "timeout_s": 3.0, "digest_limit": 40, "digest_chars": 4000, "min_prompt_chars": 25,
-            "recall_limit": 3, "recall_chars": 1800, "item_chars": 450, "projects": []}
+            "timeout_s": 3.0, "digest_limit": 60, "digest_chars": 8000, "min_prompt_chars": 25,
+            "recall_limit": 4, "recall_chars": 3200, "item_chars": 800, "projects": []}
 EDIT_TOOLS = {"Edit", "Write"}
 
 
@@ -178,7 +178,7 @@ def pre_edit(data: dict, config: dict) -> Optional[dict]:
     if not fresh:
         return None
     remember(session, shown | {item["id"] for item in fresh})
-    lines = [f"- {item['id'][:8]} {item['type']}: {_clip(item['statement'], 500)}" for item in fresh]
+    lines = [f"- {item['id'][:8]} {item['type']}: {_clip(item['statement'], 800)}" for item in fresh]
     return _answer("PreToolUse", f"llm-memory: rules that apply to {relative}:\n" + "\n".join(lines))
 
 

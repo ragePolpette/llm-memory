@@ -85,7 +85,7 @@ def test_user_prompt_keeps_matching_items_once_per_session(config, server):
     data = {"cwd": "C:/web/App", "session_id": "s1", "prompt": "how do I write the production migration script?"}
     first = hook.user_prompt(data, config)["hookSpecificOutput"]["additionalContext"]
     assert "aaaaaaaa constraint/high (0.71): Use X." in first and "bbbbbbbb" not in first and "cccccccc" not in first
-    assert calls[0][1]["max_item_chars"] == 450 and calls[0][1]["limit"] == 3
+    assert calls[0][1]["max_item_chars"] == hook.DEFAULTS["item_chars"] and calls[0][1]["limit"] == hook.DEFAULTS["recall_limit"]
     assert hook.user_prompt(data, config) is None                      # same memory, same session: silent
     assert hook.user_prompt({**data, "session_id": "s2"}, config) is not None
 

@@ -353,8 +353,8 @@ class MemoryServiceV2:
         items = self.store.memories_for_files(project_id, paths, include_global=include_global, limit=limit + 1)
         return {"items": items[:limit], "count": min(len(items), limit), "truncated": len(items) > limit}
 
-    def digest(self, caller: Caller, *, project_id: str, include_global: bool = True, limit: int = 40,
-               budget_chars: int = 4000) -> dict:
+    def digest(self, caller: Caller, *, project_id: str, include_global: bool = True, limit: int = 60,
+               budget_chars: int = 8000) -> dict:
         """One line per key memory: what exists, before any question is asked."""
 
         project_id = self._project(project_id)

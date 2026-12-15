@@ -10,8 +10,8 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-TITLE_CHARS = 110
-LINE_CHARS = 220
+TITLE_CHARS = 240  # statements are long: their first clause is 198 characters at the median
+LINE_CHARS = 300
 
 
 def derive_title(statement: str, title: str = "") -> str:

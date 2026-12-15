@@ -6,7 +6,7 @@ model at three moments:
 | Hook | When | What the model gets |
 |---|---|---|
 | `session-start` | `SessionStart` (startup, resume, clear, compact) | `memory.digest`: one line per active constraint and high-impact memory of the project |
-| `user-prompt` | `UserPromptSubmit` | up to 3 memories that match the prompt (similarity of at least 0.5, never the same one twice in a session) |
+| `user-prompt` | `UserPromptSubmit` | up to 4 memories that match the prompt (similarity of at least 0.5, never the same one twice in a session) |
 | `pre-edit` | `PreToolUse` on `Edit` and `Write` | the memories whose `paths` globs match the file about to change (once per session each) |
 
 ## Setup

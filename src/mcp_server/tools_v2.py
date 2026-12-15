@@ -203,8 +203,8 @@ TOOLS: list[Tool] = [
         inputSchema={
             "type": "object",
             "properties": {"project_id": _PROJECT, "include_global": {"type": "boolean", "default": True},
-                           "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 40},
-                           "budget_chars": {"type": "integer", "minimum": 500, "maximum": 20000, "default": 4000},
+                           "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 60},
+                           "budget_chars": {"type": "integer", "minimum": 500, "maximum": 20000, "default": 8000},
                            "agent_id": _AGENT},
             "required": ["project_id"],
             "additionalProperties": False,
