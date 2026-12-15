@@ -31,15 +31,8 @@ def http_env(monkeypatch, tmp_path):
     monkeypatch.setenv("MEMORY_SQLITE_PATH", str(tmp_path / "memory.db"))
     monkeypatch.setenv("MEMORY_STORE_PATH", str(tmp_path / "memory-v2.db"))
     monkeypatch.setenv("MEMORY_EMBEDDING", "off")
-    monkeypatch.setenv("MEMORY_IMPORT_EXPORT_BASE_DIR", str(tmp_path / "exchange"))
-    monkeypatch.setenv("MCP_MODELS_DIR", str(tmp_path / "models"))
-    monkeypatch.setenv("HF_HOME", str(tmp_path / "models" / "hf"))
-    monkeypatch.setenv("TRANSFORMERS_CACHE", str(tmp_path / "models" / "hf" / "transformers"))
-    monkeypatch.setenv("SENTENCE_TRANSFORMERS_HOME", str(tmp_path / "models" / "hf" / "st"))
-    monkeypatch.setenv("EMBEDDING_PROVIDER", "hash-local")
     monkeypatch.setenv("EMBEDDING_MODEL", "local-hash-http-test")
     monkeypatch.setenv("MCP_MEMORY_HOST", "127.0.0.1")
-    monkeypatch.setenv("MEMORY_ENCRYPTION_ENABLED", "false")
     monkeypatch.delenv("LLM_MEMORY_API_TOKEN", raising=False)
     monkeypatch.delenv("LLM_MEMORY_ADMIN_TOKEN", raising=False)
     yield monkeypatch
@@ -138,12 +131,11 @@ def test_is_loopback_host(host, expected):
     assert is_loopback_host(host) is expected
 
 
-def test_validate_bind_accepts_token_or_loopback(tmp_path):
-    base = {"sqlite_db_path": tmp_path / "m.db", "import_export_base_dir": tmp_path / "x"}
-    validate_bind(Config(mcp_host="127.0.0.1", api_token=None, **base))
-    validate_bind(Config(mcp_host="0.0.0.0", api_token=TOKEN, **base))
+def test_validate_bind_accepts_token_or_loopback():
+    validate_bind(Config(mcp_host="127.0.0.1", api_token=None))
+    validate_bind(Config(mcp_host="0.0.0.0", api_token=TOKEN))
     with pytest.raises(InsecureBindError):
-        validate_bind(Config(mcp_host="0.0.0.0", api_token="   ", **base))
+        validate_bind(Config(mcp_host="0.0.0.0", api_token="   "))
 
 
 ADMIN_TOKEN = "admin-token-0123456789abcdef"
@@ -233,13 +225,12 @@ def test_blank_admin_token_counts_as_unset(http_env):
         assert client.get("/admin/audit", headers=_bearer("   ")).status_code == 403
 
 
-def test_validate_bind_is_not_satisfied_by_the_admin_token(tmp_path):
+def test_validate_bind_is_not_satisfied_by_the_admin_token():
     # The admin token does not protect /mcp, so a non-loopback bind still needs the API token.
-    base = {"sqlite_db_path": tmp_path / "m.db", "import_export_base_dir": tmp_path / "x"}
     with pytest.raises(InsecureBindError, match="LLM_MEMORY_API_TOKEN"):
-        validate_bind(Config(mcp_host="0.0.0.0", api_token=None, admin_token=ADMIN_TOKEN, **base))
-    validate_bind(Config(mcp_host="127.0.0.1", api_token=None, admin_token=ADMIN_TOKEN, **base))
-    validate_bind(Config(mcp_host="0.0.0.0", api_token=TOKEN, admin_token=ADMIN_TOKEN, **base))
+        validate_bind(Config(mcp_host="0.0.0.0", api_token=None, admin_token=ADMIN_TOKEN))
+    validate_bind(Config(mcp_host="127.0.0.1", api_token=None, admin_token=ADMIN_TOKEN))
+    validate_bind(Config(mcp_host="0.0.0.0", api_token=TOKEN, admin_token=ADMIN_TOKEN))
 
 
 def test_lifespan_refuses_non_loopback_bind_with_only_the_admin_token(http_env):

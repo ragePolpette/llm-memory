@@ -33,8 +33,6 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setenv("MEMORY_STORE_PATH", str(tmp_path / "memory-v2.db"))
     monkeypatch.setenv("MEMORY_SQLITE_PATH", str(tmp_path / "no-v1.db"))
     monkeypatch.setenv("MEMORY_EMBEDDING", "off")
-    monkeypatch.setenv("MEMORY_IMPORT_EXPORT_BASE_DIR", str(tmp_path / "exchange"))
-    monkeypatch.setenv("MCP_MODELS_DIR", str(tmp_path / "models"))
     monkeypatch.setenv("MCP_MEMORY_HOST", "127.0.0.1")
     monkeypatch.setenv("LLM_MEMORY_API_TOKEN", TOKEN)
     with TestClient(http_server.app, base_url="http://127.0.0.1:8767") as test_client:

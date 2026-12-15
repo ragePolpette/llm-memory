@@ -4,6 +4,11 @@ All meaningful user-visible changes should be summarized here when cutting a pub
 
 ## Unreleased
 
+### Removed
+
+- The v1 runtime, which the HTTP and stdio servers have not used since v2: `src/service/`, `src/storage/`, `src/vectordb/`, `src/embedding/`, `src/interop/`, `src/security/`, `src/bootstrap.py`, `src/models.py`, `src/mcp_server/tools.py`, the `llm-memory-fast-distill` CLI and the `legacy` and `crypto` extras, together with their tests, `scripts/legacy/`, `scripts/download_model.py`, `scripts/build_finetune_dataset.py` and the v1 interop file `memory.md`. The one-shot import of a v1 database stays (`src/store_v2/migrate_v1.py`); its test now migrates a real v1 database kept in `tests/fixtures/`.
+- `src/config.py` holds only the HTTP transport settings. The v1 variables (`EMBEDDING_*`, `DEDUP_*`, `RANKING_*`, `MEMORY_ENCRYPTION_*`, `MEMORY_PRIVACY_*`, `MEMORY_STORAGE_BACKEND`, `MEMORY_VECTOR_BACKEND`, model cache directories and the others) are no longer read. The server no longer sets `HF_HOME`, `TRANSFORMERS_CACHE` or telemetry variables.
+
 ### Added
 
 - File-scoped memories and advisory worktree claims. `memory.save` accepts `paths` (repo-relative globs: `*` and `?` stay in one segment, `**` spans zero or more segments, `[` and `]` are literal so `app/[id].tsx` works); `memory.for_files` returns the active memories whose globs match the files you are about to edit, plus matching global rules, locally and without an embedding request. `memory.claim`, `memory.claims` and `memory.release` record which agent works in a shared worktree key (default 60 minutes, at most 24 hours); a claim never blocks editing or git. Schema migration 3 adds `memories.paths_json` and `worktree_claims`; it is additive and keeps existing memories unscoped.

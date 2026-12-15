@@ -99,5 +99,5 @@ def test_v2_servers_do_not_create_v1_directories(tmp_path, monkeypatch):
     for name, sub in (("MEMORY_IMPORT_EXPORT_BASE_DIR", "exchange"), ("MCP_MODELS_DIR", "models"),
                       ("HF_HOME", "hf"), ("MEMORY_SQLITE_PATH", "v1/memory.db")):
         monkeypatch.setenv(name, str(tmp_path / sub))
-    get_config(create_dirs=False)
+    get_config()
     assert list(tmp_path.iterdir()) == []
