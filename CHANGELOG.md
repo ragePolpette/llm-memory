@@ -35,7 +35,7 @@ All meaningful user-visible changes should be summarized here when cutting a pub
 
 ### Changed
 
-- `memory.recall` no longer stops at the first item that does not fit `budget_chars`: it skips it and keeps looking for shorter ones further down. Items longer than `max_item_chars` (default 1500, 200 to 20000) are clipped, marked `clipped: true`, and `memory.get` returns them whole. Imported notes are whole files of 2 to 4 KB, which left a typical recall with one or two items.
+- `memory.recall` no longer stops at the first item that does not fit `budget_chars`: it skips it and keeps looking for shorter ones further down. Items longer than `max_item_chars` (default 4000, 200 to 20000) are clipped, marked `clipped: true`, and `memory.get` returns them whole. Imported notes are whole files of 2 to 4 KB, which left a typical recall with one or two items. The defaults are wider, from what the stored text measures (curated memories: 99% under 1,300 characters, never over 2,000; imported notes: median 1,767, 12% over 4,000): `limit` 10 (was 8), `budget_chars` 12000 (was 6000), `max_item_chars` 4000, so a memory is never clipped and only the longest notes are.
 - `sentence-transformers` (and with it PyTorch) moved to the optional `legacy` extra: only the v1 runtime uses it.
 - `requirements.lock` pins the runtime dependencies with hashes; the Docker image installs from it on Debian 12, with v2 settings, JSON logs and a read-only root filesystem in Compose.
 
