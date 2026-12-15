@@ -135,7 +135,7 @@ def test_max_item_chars_clips_long_items_so_more_fit(service, store, monkeypatch
 def test_service_clips_by_default_and_reports_it(service, store):
     episode = service.note(CALLER, project_id=PROJECT, content="trova " + "riga di appunti " * 300)["id"]
     item = service.recall(CALLER, query="trova", project_id=PROJECT)["items"][0]
-    assert item["id"] == episode and item["clipped"] is True and len(item["text"]) <= 1505
+    assert item["id"] == episode and item["clipped"] is True and len(item["text"]) <= 4005
     assert len(service.get(CALLER, id=episode)["item"]["content"]) > 4000  # memory.get returns it whole
     whole = service.recall(CALLER, query="trova", project_id=PROJECT, max_item_chars=20000)["items"][0]
     assert "clipped" not in whole and len(whole["text"]) > 4000

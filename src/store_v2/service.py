@@ -267,8 +267,8 @@ class MemoryServiceV2:
     # -- reads --------------------------------------------------------------------
 
     def recall(self, caller: Caller, *, query: str, project_id: str, include_global: bool = True,
-               kinds: Optional[list] = None, include_closed: bool = False, limit: int = 8,
-               budget_chars: Optional[int] = 6000, max_item_chars: Optional[int] = 1500) -> dict:
+               kinds: Optional[list] = None, include_closed: bool = False, limit: int = 10,
+               budget_chars: Optional[int] = 12000, max_item_chars: Optional[int] = 4000) -> dict:
         project_id = self._project(project_id)
         query = _text("query", query, required=True)
         include_global = _flag("include_global", include_global)
