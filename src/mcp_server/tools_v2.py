@@ -1,4 +1,4 @@
-"""The seven MCP tools of llm-memory v2.
+"""The MCP tools of llm-memory v2.
 
     memory.note       raw episode: what happened, cheap, expires unless a memory cites it
     memory.save       structured memory: decision, lesson, fact, constraint, preference
@@ -7,6 +7,10 @@
     memory.get        one memory or episode by id
     memory.list       latest notes of a kind, or memories of a type, without a query
     memory.projects   list or create projects
+    memory.for_files  path-scoped memories for a set of repository files
+    memory.claim      acquire or renew a temporary worktree claim
+    memory.claims     inspect live claims for a project or worktree
+    memory.release    release a claim held by the calling agent
 
 Results are JSON. Errors come back as {"ok": false, "error": {code, message, details}}
 with isError set, so the agent can read what to change and retry.
@@ -27,6 +31,7 @@ import structlog
 from mcp.server import Server
 from mcp.types import CallToolResult, TextContent, Tool
 
+from src.store_v2.path_matching import MAX_FILES, MAX_GLOBS, MAX_PATH_LENGTH
 from src.store_v2.service import Caller, MemoryServiceV2, ServiceError
 from src.store_v2.store import MEMORY_TYPES
 
@@ -34,6 +39,11 @@ log = structlog.get_logger("llm_memory.tools")
 
 _PROJECT = {"type": "string", "description": "Project id, e.g. 'yesod'. '__global__' holds rules valid everywhere."}
 _AGENT = {"type": "string", "description": "Name of the calling agent or harness, e.g. 'claude-code'."}
+_WORKTREE = {"type": "string", "maxLength": MAX_PATH_LENGTH,
+             "description": "Shared worktree key agreed by the team, not an absolute machine path."}
+_LIMIT = {"type": "integer", "minimum": 1, "maximum": 100, "default": 30}
+_TTL = {"type": "integer", "minimum": 1, "maximum": 1440, "default": 60}
+_PATHS = {"type": "string", "maxLength": MAX_PATH_LENGTH}
 _TAGS = {"type": "array", "items": {"type": "string"}, "maxItems": 20}
 
 TOOLS: list[Tool] = [
@@ -96,6 +106,8 @@ TOOLS: list[Tool] = [
                 },
                 "tags": _TAGS,
                 "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+                "paths": {"type": "array", "items": _PATHS, "maxItems": MAX_GLOBS,
+                          "description": "Repo-relative globs, e.g. db/**/*.sql; ** matches zero or more levels."},
                 "supersedes": {"type": "string", "description": "Id of the memory this one replaces."},
                 "agent_id": _AGENT,
             },
@@ -180,6 +192,51 @@ TOOLS: list[Tool] = [
         },
     ),
     Tool(
+        name="memory.for_files",
+        description="Before editing files, load active memories whose globs match those repo-relative paths. "
+                    "Includes matching global rules by default. Local, deterministic and no embedding request.",
+        inputSchema={
+            "type": "object",
+            "properties": {"project_id": _PROJECT,
+                           "paths": {"type": "array", "items": _PATHS, "minItems": 1, "maxItems": MAX_FILES},
+                           "include_global": {"type": "boolean", "default": True}, "limit": _LIMIT, "agent_id": _AGENT},
+            "required": ["project_id", "paths"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="memory.claim",
+        description="When entering a worktree, record who is working in it. Use a unique agent_id per active session. "
+                    "The same agent renews its claim; another agent gets acquired=false and the current claim. "
+                    "Advisory only; this does not block editing or git.",
+        inputSchema={
+            "type": "object",
+            "properties": {"project_id": _PROJECT, "worktree": _WORKTREE, "agent_id": _AGENT, "ttl_minutes": _TTL},
+            "required": ["project_id", "worktree", "agent_id"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="memory.claims",
+        description="Inspect live worktree claims in a project before starting work. Expired claims are omitted.",
+        inputSchema={
+            "type": "object",
+            "properties": {"project_id": _PROJECT, "worktree": _WORKTREE, "limit": _LIMIT, "agent_id": _AGENT},
+            "required": ["project_id"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
+        name="memory.release",
+        description="Release your active worktree claim when done, with the same agent_id used to acquire it.",
+        inputSchema={
+            "type": "object",
+            "properties": {"project_id": _PROJECT, "worktree": _WORKTREE, "agent_id": _AGENT},
+            "required": ["project_id", "worktree", "agent_id"],
+            "additionalProperties": False,
+        },
+    ),
+    Tool(
         name="memory.projects",
         description="List projects, or create one (action=create). Writes to an unknown project are rejected.",
         inputSchema={
@@ -208,6 +265,10 @@ def _dispatch(service: MemoryServiceV2) -> dict[str, Callable[..., dict]]:
         "memory.get": service.get,
         "memory.list": service.list,
         "memory.projects": service.projects,
+        "memory.for_files": service.for_files,
+        "memory.claim": service.claim,
+        "memory.release": service.release,
+        "memory.claims": service.claims,
     }
 
 
@@ -251,10 +312,16 @@ def call(service: MemoryServiceV2, name: str, arguments: dict[str, Any] | None) 
 
     started = time.monotonic()
     arguments = dict(arguments or {})
-    agent = str(arguments.pop("agent_id", "") or "agent").strip()[:64] or "agent"
+    raw_agent = arguments.pop("agent_id", "")
+    claim_write = name in {"memory.claim", "memory.release"}
+    valid_agent = isinstance(raw_agent, str) and 1 <= len(raw_agent.strip()) <= 64
+    agent = str(raw_agent or "agent").strip()[:64] or "agent"
     if name not in _TOOL_NAMES:
         payload = {"ok": False, "error": {"code": "unknown_tool", "message": f"unknown tool {name!r}",
                                           "details": {"tools": sorted(_TOOL_NAMES)}}}
+    elif claim_write and not valid_agent:
+        payload = {"ok": False, "error": {"code": "invalid_argument",
+                                          "message": "use an explicit, unique agent_id (max 64 characters)"}}
     else:
         try:
             payload = {"ok": True, **_dispatch(service)[name](Caller(actor=agent), **arguments)}

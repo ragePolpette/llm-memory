@@ -4,8 +4,7 @@ What clients (Yesod first) depend on:
 - GET /admin/audit: auth, response shape, filters, after_id cursor, ids in commit order;
 - audit actions and payloads: note, save, supersede, create_project, every write payload
   with project_id at the top level, rejected writes audited without their content;
-- the seven MCP tools: memory.note, memory.save, memory.supersede, memory.recall,
-  memory.get, memory.list, memory.projects; errors as {ok: false, error: {code, message}}.
+- the v2 MCP tools and errors as {ok: false, error: {code, message}}.
 
 Change these tests only together with the clients.
 """
@@ -26,7 +25,7 @@ MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": 
 PROJECT = "contract-prj"
 AUDIT_ITEM_KEYS = {"id", "entry_id", "action", "actor", "reason", "payload", "created_at", "payload_preview"}
 TOOLS = {"memory.note", "memory.save", "memory.supersede", "memory.recall", "memory.get", "memory.list",
-         "memory.projects"}
+         "memory.projects", "memory.for_files", "memory.claim", "memory.claims", "memory.release"}
 
 
 @pytest.fixture
@@ -107,7 +106,7 @@ def rows(client: TestClient, **params) -> list[dict]:
 # -- tools ------------------------------------------------------------------------
 
 
-def test_exactly_seven_tools_and_no_legacy_names(mcp):
+def test_v2_tools_and_no_legacy_names(mcp):
     assert {tool["name"] for tool in mcp.rpc("tools/list")["tools"]} == TOOLS
     assert mcp.fail("memory.add", {})["code"] == "unknown_tool"
 
@@ -287,3 +286,22 @@ def test_list_latest_notes_and_permanent_records(mcp):
         "invalid_argument"
     assert mcp.fail("memory.note", {"project_id": PROJECT, "content": "x", "ttl_days": -1})["code"] == \
         "invalid_argument"
+
+
+def test_path_memories_and_claims_over_mcp(mcp):
+    saved = mcp.call("memory.save", {
+        "project_id": PROJECT, "type": "constraint", "statement": "Keep the test dialect portable.",
+        "paths": ["db/**/*.sql"],
+    })
+    result = mcp.call("memory.for_files", {"project_id": PROJECT, "paths": ["db/schema.sql", "README.md"]})
+    assert result["count"] == 1
+    assert (result["items"][0]["id"], result["items"][0]["matched_paths"]) == (saved["id"], ["db/schema.sql"])
+
+    claim = {"project_id": PROJECT, "worktree": "machine-a/fix-preview", "agent_id": "codex-session-1"}
+    assert mcp.call("memory.claim", claim)["acquired"]
+    other = {**claim, "agent_id": "claude-session-1"}
+    assert not mcp.call("memory.claim", other)["acquired"]
+    assert mcp.call("memory.claims", {"project_id": PROJECT})["items"][0]["agent_id"] == claim["agent_id"]
+    assert not mcp.call("memory.release", other)["released"]
+    assert mcp.call("memory.release", claim)["released"]
+    assert mcp.call("memory.claims", {"project_id": PROJECT})["count"] == 0

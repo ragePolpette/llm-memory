@@ -113,6 +113,11 @@ Project id: `my-project`. Rules valid in every project live in `__global__`.
 - When a decision is taken, a lesson is learned the hard way, a fact about the project
   is established or the user states a preference, call `memory.save`: one self-contained
   sentence, `why` for decisions and lessons, evidence when you have it.
+- When entering a worktree, check `memory.claims`, then use `memory.claim` with a
+  session-specific `agent_id` and the agreed worktree key. If already claimed, coordinate
+  or use a different worktree. Renew while working; release when finished.
+- Before editing known files, call `memory.for_files` with their repo-relative paths.
+  Save file-specific constraints with `paths` so they can be found without a search query.
 - Record errors, test results and observations worth keeping for a while with
   `memory.note` (cheap; they expire unless a memory cites them).
 - When a saved memory is no longer true, save the new one with `supersedes`.
@@ -127,14 +132,39 @@ Create the project once: `memory.projects` with `action: "create"`. To make `llm
 | Tool | Purpose | Main arguments |
 |---|---|---|
 | `memory.note` | Record an episode | `project_id`, `content`, `event_type`, `context`, `tags`, `metadata`, `ttl_days` |
-| `memory.save` | Save a structured memory | `project_id`, `type`, `statement`, `why`, `how`, `impact`, `evidence`, `confidence`, `supersedes` |
+| `memory.save` | Save a structured memory | `project_id`, `type`, `statement`, `why`, `how`, `impact`, `evidence`, `confidence`, `supersedes`, `paths` |
 | `memory.supersede` | Close a memory that is no longer true | `memory_id`, `reason`, `replacement_id` |
 | `memory.recall` | Hybrid search in a project plus `__global__` | `project_id`, `query`, `kinds`, `include_closed`, `limit`, `budget_chars` |
 | `memory.get` | One memory (with sources and validity) or episode | `id` |
 | `memory.list` | Latest episodes of a kind or memories of a type, no query | `project_id`, `kind`, `event_type`, `type`, `since`, `limit` |
 | `memory.projects` | List or create projects | `action`, `project_id`, `display_name`, `description` |
+| `memory.for_files` | Find active memories by repo-relative file paths | `project_id`, `paths`, `include_global`, `limit` |
+| `memory.claim` | Acquire or renew a temporary worktree claim | `project_id`, `worktree`, `agent_id`, `ttl_minutes` |
+| `memory.claims` | List live worktree claims (optionally for one worktree) | `project_id`, `worktree`, `limit` |
+| `memory.release` | Release your claim | `project_id`, `worktree`, `agent_id` |
 
 Every tool accepts `agent_id`. Results are JSON; errors come back as `{"ok": false, "error": {"code", "message", "details"}}` with `isError` set, and the message says what to change. Codes: `invalid_argument`, `not_found`, `conflict`, `secret_rejected`, `unknown_tool`.
+
+### File scope and worktree coordination
+
+`memory.recall` answers a semantic or keyword question. `memory.for_files` looks up rules
+even when the caller doesn't know which words to search for. Save a memory with `paths`,
+for example `["db/**/*.sql", "views/**/item?12.xsl"]`, and query with concrete paths such as
+`["db/schema.sql", "views/admin/itemA12.xsl"]`. Matching is case-sensitive and normalizes
+Windows separators. `*` and `?` don't cross directories; `**` as a whole segment matches
+zero or more directories (or path components at the end). Paths must be relative to the repository.
+The lookup returns active matching memories, including matching global memories by default, with
+`matched_paths` and `truncated` indicating whether more matches exist than the requested limit.
+Unscoped and closed memories don't participate. The lookup does not read files or call an embedder.
+
+Claims are stored separately from memories: they do not appear in recall or get embedded.
+All agents must use the same project and worktree key (e.g. `machine-a/schema-fix`), and each
+active session must supply its own `agent_id` (e.g. `codex-session-42`). The TTL defaults to
+60 minutes; choose a longer TTL if leaving work in progress, up to 24 hours. An attempt on
+someone else's live claim returns `acquired: false` and their claim, without overwriting it.
+Renew by calling `memory.claim` with the same agent ID; `memory.release` only releases that
+agent's claim. Expired claims are hidden and can be taken over. Claims are advisory, not
+identity checks, a Git lock or a hook. The server installs no edit or commit hooks.
 
 ## Configuration
 

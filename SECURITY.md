@@ -30,7 +30,7 @@ Memory text (statements, reasons, episode content) and recall queries are sent t
 - Fine-grained authorization: the MCP bearer token is one shared secret (and the admin token another, for `/admin/*` only), and agent identity (`agent_id`) is self-declared in tool arguments, so a client holding the token can write as any agent and in any project. Per-client tokens are planned.
 - TLS: put a TLS-terminating reverse proxy in front of the server if traffic leaves the host. The Docker Compose file publishes port 8767 on `127.0.0.1` only and requires a token.
 - Encryption at rest of the v2 store: the SQLite file is plain; protect it with file permissions or disk encryption. v1 encrypted payloads are migrated as ciphertext and never sent for embedding.
-- A compromised host, malicious local users, or a malicious MCP client.
+- A compromised host, malicious local users, or a malicious MCP client. Worktree claims are advisory, use the same self-declared agent IDs, and do not enforce filesystem or Git permissions.
 - Accuracy of stored memories and prompt injection carried by them.
 - Third-party dependencies (pinned with hashes in `requirements.lock`) and the embedding provider you configure.
 - Legacy scripts under `scripts/legacy/`.
